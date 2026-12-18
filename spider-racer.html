@@ -1,0 +1,1984 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>Spider Racer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1016'/%3E%3Cpath d='M6 22 L16 8 L26 22' fill='none' stroke='%233ee0ff' stroke-width='3'/%3E%3C/svg%3E" />
+<style>
+  :root {
+    color-scheme: dark;
+    --ink: #eef4f8;
+    --muted: #b7c3ce;
+    --accent: #3ee0ff;
+    --amber: #ffb15a;
+    --panel: rgba(7, 11, 16, 0.78);
+    --line: rgba(255, 255, 255, 0.14);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #090c10;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    color: var(--ink);
+  }
+  #view { display: block; width: 100%; height: 100%; }
+  #vignette {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.28) 100%);
+    z-index: 2;
+  }
+  #crosshair {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    width: 48px;
+    height: 48px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 4;
+    filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
+  }
+  #crosshair .tick {
+    position: absolute;
+    background: #f4f7fb;
+    border-radius: 1px;
+    transition: background 0.08s linear, top 0.08s linear, bottom 0.08s linear, left 0.08s linear, right 0.08s linear;
+  }
+  #crosshair .v { width: 2px; height: 13px; left: 23px; }
+  #crosshair .h { height: 2px; width: 13px; top: 23px; }
+  #crosshair .up { top: 0; }
+  #crosshair .down { bottom: 0; }
+  #crosshair .left { left: 0; }
+  #crosshair .right { right: 0; }
+  #crosshair .dot {
+    position: absolute;
+    left: 21px;
+    top: 21px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #fff;
+  }
+  #crosshair .ring {
+    position: absolute;
+    inset: 10px;
+    border: 2px solid transparent;
+    border-radius: 50%;
+    opacity: 0;
+  }
+  #crosshair.valid .tick, #crosshair.valid .dot { background: var(--accent); }
+  #crosshair.valid .up { top: 4px; }
+  #crosshair.valid .down { bottom: 4px; }
+  #crosshair.valid .left { left: 4px; }
+  #crosshair.valid .right { right: 4px; }
+  #crosshair.far .tick, #crosshair.far .dot { background: var(--amber); }
+  #crosshair.active .tick, #crosshair.active .dot { background: #ffffff; }
+  #crosshair.active .ring { opacity: 1; border-color: rgba(190, 246, 255, 0.95); }
+  #hud {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+    pointer-events: none;
+    z-index: 4;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+  }
+  #hud .block { min-width: 92px; }
+  #hud .k {
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    color: var(--muted);
+  }
+  #time, #speed, #cp {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  #time { font-size: 28px; font-weight: 700; text-align: center; }
+  #dist { text-align: center; color: var(--accent); font-size: 13px; letter-spacing: 0.08em; }
+  #speed { font-size: 28px; font-weight: 700; text-align: right; }
+  #speed span { font-size: 12px; letter-spacing: 0.12em; color: var(--muted); margin-left: 4px; }
+  #cp { font-size: 18px; font-weight: 700; }
+  #hud.ping #cp { color: var(--accent); }
+  #hint {
+    position: fixed;
+    left: 50%;
+    bottom: max(22px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    margin: 0;
+    padding: 8px 14px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: 0.02em;
+    z-index: 4;
+    pointer-events: none;
+    transition: opacity 0.4s linear;
+  }
+  #hint.hide { opacity: 0; }
+  body.touch #hint { display: none; }
+  body.touch #hud { padding-top: max(52px, calc(env(safe-area-inset-top) + 40px)); }
+  .overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 8;
+    background: rgba(4, 7, 10, 0.28);
+  }
+  .panel {
+    width: min(440px, calc(100% - 28px));
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 26px 26px 22px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.35);
+  }
+  h1 {
+    margin: 0 0 6px;
+    font-size: 28px;
+    letter-spacing: 0.18em;
+    font-weight: 750;
+  }
+  h1:after {
+    content: "";
+    display: block;
+    width: 72px;
+    height: 3px;
+    margin-top: 10px;
+    border-radius: 99px;
+    background: linear-gradient(90deg, #ff4d4d, #3ee0ff);
+  }
+  .panel p { margin: 12px 0; color: var(--muted); line-height: 1.45; }
+  .panel ul { margin: 0 0 18px; padding: 0; list-style: none; color: var(--ink); }
+  .panel li { padding: 4px 0; font-size: 14px; }
+  .panel li b { color: var(--accent); font-weight: 650; }
+  button.primary, button.ghost {
+    font: inherit;
+    cursor: pointer;
+    border-radius: 999px;
+    padding: 12px 22px;
+  }
+  button.primary {
+    border: 0;
+    background: linear-gradient(180deg, #7cf3ff, #14c0dc);
+    color: #042026;
+    font-weight: 750;
+    letter-spacing: 0.04em;
+  }
+  button.ghost {
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--ink);
+  }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  #finish { z-index: 12; background: rgba(4, 7, 10, 0.45); }
+  #final-time {
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 42px;
+    font-weight: 750;
+    margin: 6px 0 16px;
+  }
+  .kicker { letter-spacing: 0.22em; color: var(--accent); font-size: 13px; }
+  #fatal { z-index: 20; background: #090c10; }
+  #fatal h1 { letter-spacing: 0.04em; font-size: 22px; }
+  #fatal h1:after { display: none; }
+  #touch { display: none; position: fixed; inset: 0; z-index: 6; }
+  body.touch #touch { display: block; }
+  #look { position: absolute; inset: 0; touch-action: none; }
+  #joy {
+    position: absolute;
+    left: max(18px, env(safe-area-inset-left));
+    bottom: max(18px, env(safe-area-inset-bottom));
+    width: 132px;
+    height: 132px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.08);
+    border: 2px solid rgba(255, 255, 255, 0.28);
+    touch-action: none;
+    z-index: 2;
+  }
+  #knob {
+    position: absolute;
+    left: 46px;
+    top: 46px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.88);
+  }
+  #touch button.pad {
+    position: absolute;
+    z-index: 2;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.45);
+    background: rgba(8, 14, 20, 0.45);
+    color: white;
+    font: inherit;
+    font-weight: 750;
+    letter-spacing: 0.06em;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #btn-web {
+    right: max(22px, env(safe-area-inset-right));
+    bottom: max(28px, env(safe-area-inset-bottom));
+    width: 92px;
+    height: 92px;
+  }
+  #btn-jump {
+    right: max(124px, calc(env(safe-area-inset-right) + 102px));
+    bottom: max(118px, calc(env(safe-area-inset-bottom) + 96px));
+    width: 74px;
+    height: 74px;
+  }
+  #btn-web.on { background: rgba(62, 224, 255, 0.85); color: #042026; border-color: white; }
+  #btn-restart {
+    position: absolute;
+    z-index: 2;
+    top: max(14px, env(safe-area-inset-top));
+    right: max(14px, env(safe-area-inset-right));
+    padding: 8px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    background: rgba(8, 14, 20, 0.45);
+    color: white;
+    font: inherit;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+  }
+  #portrait-hint {
+    display: none;
+    position: fixed;
+    z-index: 7;
+    left: 50%;
+    top: 52px;
+    transform: translateX(-50%);
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.45);
+    color: var(--muted);
+    font-size: 12px;
+    pointer-events: none;
+  }
+  @media (orientation: portrait) and (pointer: coarse) {
+    #portrait-hint { display: block; }
+  }
+  noscript p {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="vignette"></div>
+<div id="crosshair" aria-hidden="true">
+  <span class="ring"></span>
+  <span class="tick v up"></span>
+  <span class="tick v down"></span>
+  <span class="tick h left"></span>
+  <span class="tick h right"></span>
+  <span class="dot"></span>
+</div>
+<div id="hud">
+  <div class="block">
+    <div class="k">CHECKPOINT</div>
+    <div id="cp">START</div>
+  </div>
+  <div class="block">
+    <div class="k" style="text-align:center">TIME</div>
+    <div id="time">0:00.000</div>
+    <div id="dist">—</div>
+  </div>
+  <div class="block">
+    <div class="k" style="text-align:right">SPEED</div>
+    <div id="speed">0<span>KM/H</span></div>
+  </div>
+</div>
+<p id="hint">Hold left click or E to swing · Space releases with a boost</p>
+<div id="menu" class="overlay">
+  <div class="panel">
+    <h1>SPIDER RACER</h1>
+    <p id="menu-status">Loading the city…</p>
+    <div id="menu-body" hidden>
+      <p>Race the streets, then fire a web and pendulum through the glowing gates.</p>
+      <ul id="controls"></ul>
+      <button id="play" class="primary" type="button">Click to start</button>
+    </div>
+  </div>
+</div>
+<div id="paused" class="overlay" hidden>
+  <div class="panel">
+    <div class="kicker">PAUSED</div>
+    <p>Click to resume. The clock waits with you.</p>
+  </div>
+</div>
+<div id="finish" class="overlay" hidden>
+  <div class="panel">
+    <div class="kicker">FINISHED</div>
+    <div id="final-time">0:00.000</div>
+    <button id="again" class="primary" type="button">Restart</button>
+    <p id="again-hint">Or press R</p>
+  </div>
+</div>
+<div id="fatal" class="overlay" hidden>
+  <div class="panel">
+    <h1>Unable to start Spider Racer</h1>
+    <p id="fatal-msg"></p>
+  </div>
+</div>
+<div id="portrait-hint">For the best view, rotate to landscape</div>
+<div id="touch">
+  <div id="look"></div>
+  <div id="joy" aria-hidden="true"><div id="knob"></div></div>
+  <button id="btn-jump" class="pad" type="button">JUMP</button>
+  <button id="btn-web" class="pad" type="button">WEB</button>
+  <button id="btn-restart" type="button">RESTART</button>
+</div>
+<noscript><p>Spider Racer needs JavaScript and WebGL.</p></noscript>
+<script type="module">
+const CDN_URLS = [
+  "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "https://esm.sh/three@0.170.0"
+];
+
+const fatalEl = document.getElementById("fatal");
+const fatalMsg = document.getElementById("fatal-msg");
+let dead = false;
+let bootTimer = 0;
+
+function showFatal(message) {
+  dead = true;
+  clearTimeout(bootTimer);
+  fatalMsg.textContent = message;
+  fatalEl.hidden = false;
+  const menu = document.getElementById("menu");
+  if (menu) menu.hidden = true;
+}
+
+bootTimer = setTimeout(() => {
+  if (!dead) showFatal("Timed out loading the 3D engine. Check your connection and reload.");
+}, 20000);
+
+function supportsWebGL2() {
+  try {
+    const canvas = document.createElement("canvas");
+    const gl = canvas.getContext("webgl2");
+    if (!gl) return false;
+    const lose = gl.getExtension("WEBGL_lose_context");
+    if (lose) lose.loseContext();
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function normalizeThree(mod) {
+  if (mod && mod.Scene) return mod;
+  if (mod && mod.default && mod.default.Scene) return mod.default;
+  throw new Error("Unexpected Three.js module");
+}
+
+async function loadThree() {
+  let last = null;
+  for (const url of CDN_URLS) {
+    try {
+      return normalizeThree(await import(url));
+    } catch (err) {
+      last = err;
+    }
+  }
+  throw last || new Error("import failed");
+}
+
+(async function main() {
+  if (!supportsWebGL2()) {
+    showFatal("WebGL is unavailable. Spider Racer needs a browser with WebGL enabled. Turn on hardware acceleration, or try another browser, then reload.");
+    return;
+  }
+  try {
+    const THREE = await loadThree();
+    if (dead) return;
+    clearTimeout(bootTimer);
+    boot(THREE);
+  } catch (err) {
+    console.error(err);
+    const detail = err && err.message ? " " + err.message : "";
+    showFatal("Couldn't load the 3D engine from the network. Check your connection and reload." + detail);
+  }
+})();
+
+function boot(THREE) {
+  /* ---------------------------------------------------------------- constants
+     Distances are meters. Edit PATH to reroute the race; keep points on AV.
+     Buildings stay inside blocks, so streets in AV remain open.
+  ---------------------------------------------------------------- */
+  const GRID = 4;
+  const BLOCK = 46;
+  const STREET = 34;
+  const CELL = BLOCK + STREET;
+  const SIDEWALK = 0.22;
+  const EYE = 1.7;
+  const RADIUS = 0.42;
+  const GRAVITY = 30;
+  const RUN = 13.5;
+  const GROUND_ACCEL = 68;
+  const AIR_ACCEL = 18;
+  const SWING_ACCEL = 34;
+  const JUMP = 10.5;
+  const COYOTE = 0.12;
+  const JUMP_BUFFER = 0.12;
+  const TAKEOFF = 8;
+  const WEB_RANGE = 120;
+  const MIN_ATTACH = 6;
+  const MIN_ROPE = 8;
+  const REEL = 7;
+  const RELEASE_BOOST = 6;
+  const SPACE_BOOST = 16;
+  const MAX_SPEED = 85;
+  const BASE_FOV = 73;
+  const LOOK_MOUSE = 0.0017;
+  const LOOK_TOUCH = 0.0048;
+  const RING_SPACING = 120;
+  const GATE_DIST = 28;
+
+  const AV = [];
+  for (let i = 0; i <= GRID; i++) {
+    AV.push(i === GRID
+      ? (GRID - 1 - (GRID - 1) / 2) * CELL + BLOCK / 2 + STREET / 2
+      : (i - (GRID - 1) / 2) * CELL - BLOCK / 2 - STREET / 2);
+  }
+  // Avenues sit on -160, -80, 0, 80, 160 with the constants above.
+  const PATH = [
+    [-160, 80],
+    [160, 80],
+    [160, -80],
+    [80, -80],
+    [80, -160],
+    [-80, -160],
+    [-80, 0],
+    [0, 0],
+    [0, 160],
+    [-160, 160],
+    [-160, 80]
+  ];
+  const RING_HEIGHTS = [4.8, 9.2, 13.5, 6.2, 15.2, 5.5, 11, 7.6];
+
+  const canvas = document.getElementById("view");
+  const crosshair = document.getElementById("crosshair");
+  const hud = document.getElementById("hud");
+  const cpEl = document.getElementById("cp");
+  const timeEl = document.getElementById("time");
+  const distEl = document.getElementById("dist");
+  const speedEl = document.getElementById("speed");
+  const hintEl = document.getElementById("hint");
+  const menuEl = document.getElementById("menu");
+  const menuStatus = document.getElementById("menu-status");
+  const menuBody = document.getElementById("menu-body");
+  const controlsEl = document.getElementById("controls");
+  const playBtn = document.getElementById("play");
+  const pauseEl = document.getElementById("paused");
+  const finishEl = document.getElementById("finish");
+  const finalTimeEl = document.getElementById("final-time");
+  const againBtn = document.getElementById("again");
+  const againHint = document.getElementById("again-hint");
+  const lookPad = document.getElementById("look");
+  const joyEl = document.getElementById("joy");
+  const knobEl = document.getElementById("knob");
+  const webBtn = document.getElementById("btn-web");
+  const jumpBtn = document.getElementById("btn-jump");
+  const restartBtn = document.getElementById("btn-restart");
+
+  const touchMode = (navigator.maxTouchPoints || 0) > 0 || window.matchMedia("(pointer: coarse)").matches;
+  const automated = navigator.webdriver === true;
+  if (touchMode) document.body.classList.add("touch");
+
+  if (touchMode) {
+    controlsEl.innerHTML = "<li><b>Left stick</b> — move</li><li><b>Drag</b> — aim</li><li><b>WEB</b> — hold to shoot and swing</li><li><b>JUMP</b> — jump, or release a swing with a boost</li>";
+    playBtn.textContent = "Tap to start";
+    hintEl.textContent = "Hold WEB to swing · JUMP releases with a boost";
+    againHint.textContent = "Or tap Restart";
+  } else {
+    controlsEl.innerHTML = "<li><b>Mouse</b> — look</li><li><b>WASD</b> — move and steer</li><li><b>Hold left click or E</b> — web swing</li><li><b>Space</b> — jump, or release with a boost</li><li><b>R</b> — restart</li>";
+  }
+
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: "high-performance",
+      alpha: false
+    });
+  } catch (err) {
+    showFatal("WebGL failed to start. Enable hardware acceleration or try another browser, then reload.");
+    return;
+  }
+  if (!renderer.getContext()) {
+    showFatal("WebGL failed to start. Enable hardware acceleration or try another browser, then reload.");
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, touchMode ? 1.5 : 1.75));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setClearColor(0xd5e3f0, 1);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0xd5e3f0, 130, 560);
+  const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.08, 2000);
+  camera.rotation.order = "YXZ";
+
+  const hemi = new THREE.HemisphereLight(0xe7f1ff, 0xa3988c, 1.05);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xfff3e2, 1.25);
+  sun.position.set(110, 280, 90);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  const shadowExtent = 250;
+  sun.shadow.camera.left = -shadowExtent;
+  sun.shadow.camera.right = shadowExtent;
+  sun.shadow.camera.top = shadowExtent;
+  sun.shadow.camera.bottom = -shadowExtent;
+  sun.shadow.camera.near = 20;
+  sun.shadow.camera.far = 460;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.04;
+  scene.add(sun);
+  scene.add(sun.target);
+  const fill = new THREE.DirectionalLight(0xdbe7f8, 0.55);
+  fill.position.set(-90, 50, -40);
+  scene.add(fill);
+
+  const textures = [];
+  addSky();
+  const facades = makeFacades();
+  const colliders = [];
+  const blockRects = [];
+  const buildingGroup = new THREE.Group();
+  scene.add(buildingGroup);
+  const course = buildCourse();
+  const gate = course.gate;
+  const rings = course.rings;
+  buildCity();
+  buildGateMesh();
+  buildRingMeshes();
+  const web = makeBeam(0.04, 0xf7fbff, 1);
+  const webGlow = makeBeam(0.09, 0x9cdcff, 0.32);
+  const anchorDot = new THREE.Mesh(
+    new THREE.SphereGeometry(0.32, 14, 10),
+    new THREE.MeshBasicMaterial({ color: 0xc8f6ff })
+  );
+  anchorDot.visible = false;
+  scene.add(web, webGlow, anchorDot);
+  buildingGroup.updateMatrixWorld(true);
+  buildingGroup.traverse((obj) => { obj.matrixAutoUpdate = false; });
+
+  const pos = new THREE.Vector3(course.spawn.x, EYE, course.spawn.z);
+  const vel = new THREE.Vector3();
+  const anchor = new THREE.Vector3();
+  const frameStart = new THREE.Vector3().copy(pos);
+  const prevSample = new THREE.Vector3().copy(pos);
+  let yaw = course.spawn.yaw;
+  let pitch = 0;
+  let grounded = true;
+  let coyote = COYOTE;
+  let jumpBuffer = 0;
+  let swinging = false;
+  let ropeLen = 0;
+  let webLatched = false;
+  let aimHit = null;
+  let sessionStarted = false;
+  let clockRunning = false;
+  let finished = false;
+  let justFinished = false;
+  let raceTime = 0;
+  let stage = 0;
+  let prevAlong = null;
+  let hinted = false;
+  let rafOn = true;
+  let last = 0;
+  let frames = 0;
+  const keys = new Set();
+  let webMouse = false;
+  let webTouch = false;
+  let forceWeb = false;
+  let spaceEdge = false;
+  let joyActive = false;
+  let joyX = 0;
+  let joyY = 0;
+  const raycaster = new THREE.Raycaster();
+  raycaster.far = 180;
+  const ndc = new THREE.Vector2(0, 0);
+  const _fwd = new THREE.Vector3();
+  const _flat = new THREE.Vector3();
+  const _right = new THREE.Vector3();
+  const _wish = new THREE.Vector3();
+  const _delta = new THREE.Vector3();
+  const UP = new THREE.Vector3(0, 1, 0);
+
+  applyLook();
+  armCheckpoint();
+  showMenuReady();
+  window.addEventListener("resize", onResize);
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", releaseStuckInputs);
+  document.addEventListener("mousemove", onMouseMove);
+  document.addEventListener("mousedown", onMouseDown);
+  window.addEventListener("mouseup", onMouseUp);
+  document.addEventListener("pointerlockchange", updatePauseUI);
+  document.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("click", onCanvasClick);
+  playBtn.addEventListener("click", startGame);
+  againBtn.addEventListener("click", restart);
+  pauseEl.addEventListener("click", () => lockPointer());
+  bindTouch();
+  requestAnimationFrame(frame);
+
+  function showMenuReady() {
+    menuStatus.hidden = true;
+    menuBody.hidden = false;
+  }
+
+  function onResize() {
+    camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, touchMode ? 1.5 : 1.75));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  function startGame() {
+    if (dead || sessionStarted) {
+      if (sessionStarted && !touchMode && !finished) lockPointer();
+      return;
+    }
+    sessionStarted = true;
+    menuEl.hidden = true;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (!touchMode) lockPointer();
+  }
+
+  function lockPointer() {
+    if (automated || touchMode || finished) return;
+    try {
+      const pending = canvas.requestPointerLock();
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    } catch (err) { /* pointer lock is optional until the browser accepts it */ }
+  }
+
+  function onCanvasClick() {
+    if (dead) return;
+    if (!sessionStarted) startGame();
+    else if (!touchMode && !finished) lockPointer();
+  }
+
+  function isPaused() {
+    if (automated || touchMode) return false;
+    if (!sessionStarted || finished) return false;
+    return document.pointerLockElement !== canvas;
+  }
+
+  function updatePauseUI() {
+    pauseEl.hidden = !isPaused();
+  }
+
+  function restart() {
+    if (!sessionStarted || dead) return;
+    pos.set(course.spawn.x, EYE, course.spawn.z);
+    vel.set(0, 0, 0);
+    yaw = course.spawn.yaw;
+    pitch = 0;
+    grounded = true;
+    coyote = COYOTE;
+    jumpBuffer = 0;
+    swinging = false;
+    ropeLen = 0;
+    const held = webMouse || keys.has("KeyE") || webTouch || forceWeb;
+    webLatched = held;
+    aimHit = null;
+    stage = 0;
+    clockRunning = false;
+    finished = false;
+    justFinished = false;
+    raceTime = 0;
+    frameStart.copy(pos);
+    armCheckpoint();
+    finishEl.hidden = true;
+    web.visible = false;
+    webGlow.visible = false;
+    anchorDot.visible = false;
+    updateCourseVisuals();
+    updateHUD();
+    if (!touchMode && !finished) lockPointer();
+  }
+
+  function onKeyDown(e) {
+    if (e.code === "Space" || e.code === "KeyR") e.preventDefault();
+    keys.add(e.code);
+    if (e.repeat) return;
+    if (e.code === "KeyR") restart();
+    if (e.code === "Space" && sessionStarted && !finished && !isPaused()) spaceEdge = true;
+  }
+
+  function onKeyUp(e) {
+    keys.delete(e.code);
+  }
+
+  function releaseStuckInputs() {
+    keys.clear();
+    webMouse = false;
+    webTouch = false;
+    joyActive = false;
+    joyX = 0;
+    joyY = 0;
+    knobEl.style.transform = "translate(0px, 0px)";
+  }
+
+  function onMouseMove(e) {
+    if (document.pointerLockElement !== canvas) return;
+    yaw -= e.movementX * LOOK_MOUSE;
+    pitch -= e.movementY * LOOK_MOUSE;
+    pitch = clamp(pitch, -1.5, 1.5);
+  }
+
+  function onMouseDown(e) {
+    if (e.button !== 0 || touchMode) return;
+    if (document.pointerLockElement === canvas) webMouse = true;
+  }
+
+  function onMouseUp(e) {
+    if (e.button !== 0) return;
+    webMouse = false;
+  }
+
+  function bindTouch() {
+    const lookIds = new Map();
+    lookPad.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch" || !sessionStarted || finished) return;
+      lookIds.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    });
+    lookPad.addEventListener("pointermove", (e) => {
+      const prev = lookIds.get(e.pointerId);
+      if (!prev) return;
+      e.preventDefault();
+      yaw -= (e.clientX - prev.x) * LOOK_TOUCH;
+      pitch -= (e.clientY - prev.y) * LOOK_TOUCH;
+      pitch = clamp(pitch, -1.5, 1.5);
+      prev.x = e.clientX;
+      prev.y = e.clientY;
+    });
+    const endLook = (e) => lookIds.delete(e.pointerId);
+    lookPad.addEventListener("pointerup", endLook);
+    lookPad.addEventListener("pointercancel", endLook);
+
+    bindHold(webBtn, (down) => { webTouch = down; });
+    jumpBtn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (sessionStarted && !finished && !isPaused()) spaceEdge = true;
+    });
+    restartBtn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      restart();
+    });
+
+    joyEl.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      joyEl.setPointerCapture(e.pointerId);
+      joyActive = true;
+      moveJoy(e);
+    });
+    joyEl.addEventListener("pointermove", (e) => {
+      if (!joyActive || !joyEl.hasPointerCapture(e.pointerId)) return;
+      e.preventDefault();
+      moveJoy(e);
+    });
+    const endJoy = (e) => {
+      if (joyEl.hasPointerCapture(e.pointerId)) joyEl.releasePointerCapture(e.pointerId);
+      joyActive = false;
+      joyX = 0;
+      joyY = 0;
+      knobEl.style.transform = "translate(0px, 0px)";
+    };
+    joyEl.addEventListener("pointerup", endJoy);
+    joyEl.addEventListener("pointercancel", endJoy);
+  }
+
+  function bindHold(el, set) {
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.setPointerCapture(e.pointerId);
+      set(true);
+    });
+    const clear = (e) => {
+      set(false);
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    };
+    el.addEventListener("pointerup", clear);
+    el.addEventListener("pointercancel", clear);
+  }
+
+  function moveJoy(e) {
+    const rect = joyEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const max = rect.width * 0.36;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const mag = Math.hypot(dx, dy) || 1;
+    const clamped = Math.min(max, mag);
+    dx = dx / mag * clamped;
+    dy = dy / mag * clamped;
+    knobEl.style.transform = "translate(" + dx + "px," + dy + "px)";
+    joyX = clamp(dx / max, -1, 1);
+    joyY = clamp(-dy / max, -1, 1);
+  }
+
+  function frame(now) {
+    if (dead) return;
+    if (rafOn) {
+      const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
+      last = now;
+      try {
+        advance(dt, now);
+      } catch (err) {
+        console.error(err);
+        showFatal("The game hit an error and stopped. Reload the page to try again.");
+        return;
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function advance(dt, now) {
+    frames += 1;
+    const time = now || performance.now();
+    applyLook();
+    const can = sessionStarted && !finished && !isPaused();
+    if (can) {
+      frameStart.copy(pos);
+      const steps = 4;
+      const h = dt / steps;
+      for (let i = 0; i < steps; i++) step(h);
+      updateCheckpoint();
+      if (clockRunning || justFinished) raceTime += dt;
+      if (justFinished) {
+        finalTimeEl.textContent = formatTime(raceTime);
+        finishEl.hidden = false;
+        webBtn.classList.remove("on");
+        if (document.pointerLockElement === canvas) document.exitPointerLock();
+        justFinished = false;
+      }
+    }
+    applyLook();
+    updateAim();
+    updateWebMesh();
+    updateCourseVisuals(time);
+    updateHUD();
+    updateFov(dt);
+    updatePauseUI();
+    renderer.render(scene, camera);
+  }
+
+  function step(dt) {
+    const can = sessionStarted && !finished && !isPaused();
+    let forward = 0;
+    let strafe = 0;
+    if (can) {
+      if (joyActive) {
+        forward = joyY;
+        strafe = joyX;
+      } else {
+        if (keys.has("KeyW")) forward += 1;
+        if (keys.has("KeyS")) forward -= 1;
+        if (keys.has("KeyD")) strafe += 1;
+        if (keys.has("KeyA")) strafe -= 1;
+      }
+      const mag = Math.hypot(forward, strafe);
+      if (mag > 1) {
+        forward /= mag;
+        strafe /= mag;
+      }
+    }
+
+    _fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    _flat.set(_fwd.x, 0, _fwd.z);
+    if (_flat.lengthSq() < 1e-6) _flat.set(0, 0, -1);
+    else _flat.normalize();
+    _right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    _right.y = 0;
+    if (_right.lengthSq() < 1e-6) _right.set(1, 0, 0);
+    else _right.normalize();
+    _wish.set(_flat.x * forward + _right.x * strafe, 0, _flat.z * forward + _right.z * strafe);
+
+    if (can) {
+      const held = webMouse || keys.has("KeyE") || webTouch || forceWeb;
+      if (spaceEdge) {
+        spaceEdge = false;
+        if (swinging) {
+          releaseWeb(SPACE_BOOST);
+          webLatched = true;
+        } else if (grounded || coyote > 0) {
+          vel.y = JUMP;
+          grounded = false;
+          coyote = 0;
+          jumpBuffer = 0;
+        } else {
+          jumpBuffer = JUMP_BUFFER;
+        }
+      }
+      if (!held) {
+        if (swinging) releaseWeb(RELEASE_BOOST);
+        webLatched = false;
+      } else if (!swinging && !webLatched && tryAttach()) {
+        webLatched = true;
+      }
+      if (jumpBuffer > 0) {
+        jumpBuffer -= dt;
+        if (grounded || coyote > 0) {
+          vel.y = JUMP;
+          grounded = false;
+          coyote = 0;
+          jumpBuffer = 0;
+        }
+      }
+    } else {
+      spaceEdge = false;
+    }
+
+    const wasGrounded = grounded;
+    if (swinging && _wish.lengthSq() > 1e-6) {
+      const ax = anchor.x - pos.x;
+      const ay = anchor.y - pos.y;
+      const az = anchor.z - pos.z;
+      const al = Math.hypot(ax, ay, az) || 1;
+      const nx = ax / al;
+      const ny = ay / al;
+      const nz = az / al;
+      const dot = _wish.x * nx + _wish.z * nz;
+      let tx = _wish.x - nx * dot;
+      let ty = -ny * dot;
+      let tz = _wish.z - nz * dot;
+      const tl = Math.hypot(tx, ty, tz);
+      if (tl > 1e-4) {
+        vel.x += (tx / tl) * SWING_ACCEL * dt;
+        vel.y += (ty / tl) * SWING_ACCEL * dt;
+        vel.z += (tz / tl) * SWING_ACCEL * dt;
+      }
+    } else if (!swinging && wasGrounded) {
+      moveOnGround(dt);
+    } else if (!swinging && _wish.lengthSq() > 1e-6) {
+      vel.x += _wish.x * AIR_ACCEL * dt;
+      vel.z += _wish.z * AIR_ACCEL * dt;
+    }
+
+    if (swinging) {
+      const damp = Math.exp(-0.05 * dt);
+      vel.x *= damp;
+      vel.y *= damp;
+      vel.z *= damp;
+      ropeLen = Math.max(MIN_ROPE, ropeLen - REEL * dt);
+    }
+
+    vel.y -= GRAVITY * dt;
+    const speed = Math.hypot(vel.x, vel.y, vel.z);
+    if (speed > MAX_SPEED) vel.multiplyScalar(MAX_SPEED / speed);
+
+    const stepStartY = pos.y;
+    pos.x += vel.x * dt;
+    pos.y += vel.y * dt;
+    pos.z += vel.z * dt;
+    if (swinging) constrainRope();
+    resolveWorld(stepStartY);
+    if (swinging) constrainRope();
+
+    if (grounded) coyote = COYOTE;
+    else coyote -= dt;
+
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) {
+      pos.set(course.spawn.x, EYE, course.spawn.z);
+      vel.set(0, 0, 0);
+      swinging = false;
+    }
+  }
+
+  function moveOnGround(dt) {
+    const hs = Math.hypot(vel.x, vel.z);
+    if (_wish.lengthSq() > 1e-6) {
+      if (hs <= RUN + 0.4) {
+        const tx = _wish.x * RUN;
+        const tz = _wish.z * RUN;
+        let ax = tx - vel.x;
+        let az = tz - vel.z;
+        const am = Math.hypot(ax, az);
+        const maxA = GROUND_ACCEL * dt;
+        if (am > maxA && am > 0) {
+          ax = ax / am * maxA;
+          az = az / am * maxA;
+        }
+        vel.x += ax;
+        vel.z += az;
+      } else {
+        const inv = 1 / hs;
+        let dx = vel.x * inv + _wish.x * 3.1 * dt;
+        let dz = vel.z * inv + _wish.z * 3.1 * dt;
+        const dl = Math.hypot(dx, dz) || 1;
+        const bleed = Math.max(RUN, hs - 2.2 * dt);
+        vel.x = dx / dl * bleed;
+        vel.z = dz / dl * bleed;
+      }
+    } else if (hs > 0) {
+      const drag = (hs > RUN ? 5.5 : 22) * dt;
+      if (hs > drag) {
+        const s = (hs - drag) / hs;
+        vel.x *= s;
+        vel.z *= s;
+      } else {
+        vel.x = 0;
+        vel.z = 0;
+      }
+    }
+  }
+
+  function tryAttach() {
+    const hit = aimHit;
+    if (!hit || !hit.face) return false;
+    if (hit.distance < MIN_ATTACH || hit.distance > WEB_RANGE) return false;
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    anchor.copy(hit.point).addScaledVector(n, 0.18);
+    ropeLen = anchor.distanceTo(pos);
+    if (ropeLen < MIN_ATTACH || ropeLen > WEB_RANGE + 1) return false;
+    swinging = true;
+    if (grounded) {
+      vel.y = Math.max(vel.y, TAKEOFF);
+      grounded = false;
+    }
+    if (!hinted) {
+      hinted = true;
+      hintEl.classList.add("hide");
+    }
+    return true;
+  }
+
+  function releaseWeb(boost) {
+    if (!swinging) return;
+    swinging = false;
+    if (boost > 0) {
+      _fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+      const sp = Math.hypot(vel.x, vel.y, vel.z);
+      const launch = new THREE.Vector3();
+      if (sp > 3) launch.copy(vel).multiplyScalar(1 / sp);
+      else launch.copy(_fwd);
+      launch.lerp(_fwd, 0.42);
+      if (launch.lengthSq() < 1e-8) launch.copy(_fwd);
+      launch.normalize();
+      vel.addScaledVector(launch, boost);
+      if (boost >= SPACE_BOOST && vel.y < 4) vel.y += 2.4;
+    }
+  }
+
+  function constrainRope() {
+    const dx = pos.x - anchor.x;
+    const dy = pos.y - anchor.y;
+    const dz = pos.z - anchor.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist <= ropeLen || dist < 1e-5) return;
+    const nx = dx / dist;
+    const ny = dy / dist;
+    const nz = dz / dist;
+    pos.set(anchor.x + nx * ropeLen, anchor.y + ny * ropeLen, anchor.z + nz * ropeLen);
+    const outward = vel.x * nx + vel.y * ny + vel.z * nz;
+    if (outward > 0) {
+      vel.x -= nx * outward;
+      vel.y -= ny * outward;
+      vel.z -= nz * outward;
+    }
+  }
+
+  function resolveWorld(stepStartY) {
+    let floor = groundHeight(pos.x, pos.z);
+    const prevFeet = stepStartY - EYE;
+    for (let iter = 0; iter < 2; iter++) {
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        const feet = pos.y - EYE;
+        const over = pos.x > c.minX && pos.x < c.maxX && pos.z > c.minZ && pos.z < c.maxZ;
+        if (over && prevFeet >= c.h - 0.08 && feet <= c.h + 0.15 && vel.y <= 4) {
+          floor = Math.max(floor, c.h);
+          continue;
+        }
+        if (feet >= c.h - 0.02) continue;
+        const nearestX = clamp(pos.x, c.minX, c.maxX);
+        const nearestZ = clamp(pos.z, c.minZ, c.maxZ);
+        let dx = pos.x - nearestX;
+        let dz = pos.z - nearestZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq >= RADIUS * RADIUS && !over) continue;
+        if (distSq > 1e-8) {
+          const dist = Math.sqrt(distSq);
+          const push = RADIUS - dist;
+          if (push > 0) {
+            dx /= dist;
+            dz /= dist;
+            pos.x += dx * push;
+            pos.z += dz * push;
+            const vn = vel.x * dx + vel.z * dz;
+            if (vn < 0) {
+              vel.x -= dx * vn;
+              vel.z -= dz * vn;
+            }
+          }
+        } else {
+          const left = pos.x - c.minX;
+          const right = c.maxX - pos.x;
+          const nearZ = pos.z - c.minZ;
+          const farZ = c.maxZ - pos.z;
+          const m = Math.min(left, right, nearZ, farZ);
+          if (m === left) { pos.x = c.minX - RADIUS; vel.x = Math.min(vel.x, 0); }
+          else if (m === right) { pos.x = c.maxX + RADIUS; vel.x = Math.max(vel.x, 0); }
+          else if (m === nearZ) { pos.z = c.minZ - RADIUS; vel.z = Math.min(vel.z, 0); }
+          else { pos.z = c.maxZ + RADIUS; vel.z = Math.max(vel.z, 0); }
+        }
+      }
+    }
+    const eyeFloor = floor + EYE;
+    if (pos.y <= eyeFloor) {
+      pos.y = eyeFloor;
+      if (vel.y < 0) vel.y = 0;
+      grounded = true;
+    } else {
+      grounded = false;
+    }
+  }
+
+  function groundHeight(x, z) {
+    for (let i = 0; i < blockRects.length; i++) {
+      const b = blockRects[i];
+      if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) return SIDEWALK;
+    }
+    return 0;
+  }
+
+  function armCheckpoint() {
+    const target = currentTarget();
+    prevAlong = (pos.x - target.x) * target.dx + (pos.z - target.z) * target.dz;
+    prevSample.copy(pos);
+  }
+
+  function updateCheckpoint() {
+    const target = currentTarget();
+    const alongNow = (pos.x - target.x) * target.dx + (pos.z - target.z) * target.dz;
+    if (prevAlong === null) {
+      prevAlong = alongNow;
+      prevSample.copy(pos);
+      return;
+    }
+    let passed = false;
+    if (prevAlong < 0 && alongNow >= 0) {
+      const denom = alongNow - prevAlong;
+      const t = denom === 0 ? 1 : -prevAlong / denom;
+      const cx = prevSample.x + (pos.x - prevSample.x) * t;
+      const cy = prevSample.y + (pos.y - prevSample.y) * t;
+      const cz = prevSample.z + (pos.z - prevSample.z) * t;
+      const lx = cx - target.x;
+      const ly = cy - target.y;
+      const lz = cz - target.z;
+      const a = lx * target.dx + lz * target.dz;
+      const lat = (lx - target.dx * a) * (lx - target.dx * a) + ly * ly + (lz - target.dz * a) * (lz - target.dz * a);
+      if (lat <= target.radius * target.radius) passed = true;
+    }
+    prevSample.copy(pos);
+    if (!passed) {
+      prevAlong = alongNow;
+      return;
+    }
+    if (stage === 0) {
+      clockRunning = true;
+      raceTime = 0;
+      stage = 1;
+    } else if (stage > rings.length) {
+      finished = true;
+      justFinished = true;
+      clockRunning = false;
+      if (swinging) releaseWeb(0);
+    } else {
+      stage += 1;
+    }
+    armCheckpoint();
+    hud.classList.add("ping");
+    setTimeout(() => hud.classList.remove("ping"), 220);
+  }
+
+  function currentTarget() {
+    if (stage === 0 || stage > rings.length) return gate;
+    return rings[stage - 1];
+  }
+
+  function applyLook() {
+    camera.position.copy(pos);
+    camera.rotation.order = "YXZ";
+    camera.rotation.x = pitch;
+    camera.rotation.y = yaw;
+    camera.rotation.z = 0;
+    camera.updateMatrixWorld();
+  }
+
+  function updateAim() {
+    raycaster.setFromCamera(ndc, camera);
+    const hits = raycaster.intersectObjects(buildingGroup.children, false);
+    aimHit = null;
+    for (let i = 0; i < hits.length; i++) {
+      if (hits[i].face) {
+        aimHit = hits[i];
+        break;
+      }
+    }
+    const dist = aimHit ? aimHit.distance : Infinity;
+    const valid = !!aimHit && dist >= MIN_ATTACH && dist <= WEB_RANGE;
+    const far = !!aimHit && dist > WEB_RANGE;
+    crosshair.classList.toggle("active", swinging);
+    crosshair.classList.toggle("valid", valid && !swinging);
+    crosshair.classList.toggle("far", far && !swinging);
+    webBtn.classList.toggle("on", swinging);
+  }
+
+  function updateWebMesh() {
+    if (!swinging) {
+      web.visible = false;
+      webGlow.visible = false;
+      anchorDot.visible = false;
+      return;
+    }
+    const hx = pos.x + _right.x * 0.28 + _flat.x * 0.25;
+    const hy = pos.y - 0.38;
+    const hz = pos.z + _right.z * 0.28 + _flat.z * 0.25;
+    placeBeam(web, hx, hy, hz, anchor.x, anchor.y, anchor.z);
+    placeBeam(webGlow, hx, hy, hz, anchor.x, anchor.y, anchor.z);
+    anchorDot.visible = true;
+    anchorDot.position.copy(anchor);
+  }
+
+  function placeBeam(mesh, ax, ay, az, bx, by, bz) {
+    _delta.set(bx - ax, by - ay, bz - az);
+    const len = _delta.length();
+    if (len < 0.05) {
+      mesh.visible = false;
+      return;
+    }
+    mesh.visible = true;
+    mesh.position.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+    mesh.scale.set(1, len, 1);
+    _delta.multiplyScalar(1 / len);
+    mesh.quaternion.setFromUnitVectors(UP, _delta);
+  }
+
+  function updateCourseVisuals(now) {
+    const time = now || performance.now();
+    const pulse = 0.7 + Math.sin(time * 0.006) * 0.3;
+    for (let i = 0; i < rings.length; i++) {
+      const ring = rings[i];
+      const active = stage === i + 1;
+      const past = stage > i + 1;
+      if (active) {
+        ring.mat.color.setHex(0xf4fdff);
+        ring.glow.opacity = 0.5;
+        const s = 1 + Math.sin(time * 0.008) * 0.035;
+        ring.group.scale.set(s, s, s);
+      } else if (past) {
+        ring.mat.color.setHex(0x2f9a68);
+        ring.glow.opacity = 0.08;
+        ring.group.scale.set(1, 1, 1);
+      } else {
+        ring.mat.color.setHex(0x37c6e6);
+        ring.glow.opacity = 0.18;
+        ring.group.scale.set(1, 1, 1);
+      }
+    }
+    const gateHot = stage === 0 || stage > rings.length;
+    const gold = stage > rings.length;
+    gate.accent.emissive.setHex(gold ? 0xffb43a : 0x36d7ff);
+    gate.accent.emissiveIntensity = gateHot ? 0.55 + pulse * 0.7 : 0.18;
+    gate.banner.color.setHex(gold ? 0xffd36a : 0xf2f6f8);
+  }
+
+  function updateHUD() {
+    timeEl.textContent = formatTime(raceTime);
+    const speed = Math.round(Math.hypot(vel.x, vel.y, vel.z) * 3.6);
+    speedEl.firstChild.nodeValue = String(speed);
+    const target = currentTarget();
+    const dist = Math.hypot(pos.x - target.x, pos.y - target.y, pos.z - target.z);
+    distEl.textContent = Math.round(dist) + "m";
+    if (!sessionStarted || stage === 0) cpEl.textContent = "START";
+    else if (finished) cpEl.textContent = "DONE";
+    else if (stage > rings.length) cpEl.textContent = "FINISH";
+    else cpEl.textContent = stage + "/" + rings.length;
+  }
+
+  function updateFov(dt) {
+    const speed = Math.hypot(vel.x, vel.y, vel.z);
+    const target = BASE_FOV + Math.min(14, speed * 0.16);
+    if (Math.abs(camera.fov - target) < 0.02) return;
+    camera.fov += (target - camera.fov) * Math.min(1, dt * 6);
+    camera.updateProjectionMatrix();
+  }
+
+  function addSky() {
+    const geo = new THREE.SphereGeometry(900, 28, 18);
+    const colors = [];
+    const position = geo.attributes.position;
+    const top = new THREE.Color(0x1b62ad);
+    const horizon = new THREE.Color(0xd5e3f0);
+    const below = new THREE.Color(0xc3d3e4);
+    const color = new THREE.Color();
+    for (let i = 0; i < position.count; i++) {
+      const y = position.getY(i) / 900;
+      if (y > 0) color.copy(horizon).lerp(top, Math.min(1, y * 1.35));
+      else color.copy(horizon).lerp(below, Math.min(1, -y * 1.8));
+      colors.push(color.r, color.g, color.b);
+    }
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    const sky = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false
+    }));
+    sky.frustumCulled = false;
+    scene.add(sky);
+
+    const glowCanvas = document.createElement("canvas");
+    glowCanvas.width = 128;
+    glowCanvas.height = 128;
+    const g = glowCanvas.getContext("2d");
+    const grad = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+    grad.addColorStop(0, "rgba(255,252,235,1)");
+    grad.addColorStop(0.18, "rgba(255,214,140,0.9)");
+    grad.addColorStop(0.45, "rgba(255,170,70,0.22)");
+    grad.addColorStop(1, "rgba(255,160,60,0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    const glowTex = new THREE.CanvasTexture(glowCanvas);
+    glowTex.colorSpace = THREE.SRGBColorSpace;
+    textures.push(glowTex);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex,
+      transparent: true,
+      depthWrite: false,
+      fog: false
+    }));
+    sprite.position.set(110, 280, 90).normalize().multiplyScalar(780);
+    sprite.scale.set(150, 150, 1);
+    scene.add(sprite);
+  }
+
+  function makeFacades() {
+    const tints = [
+      ["#5d666f", "#1a242e"],
+      ["#6d645a", "#261f1a"],
+      ["#4c5966", "#142028"],
+      ["#74797e", "#23272c"],
+      ["#5c564e", "#1e1a16"]
+    ];
+    return tints.map((tint, index) => {
+      const maps = paintFacade(1000 + index * 97, tint[0], tint[1]);
+      textures.push(maps.map, maps.emissiveMap);
+      return new THREE.MeshStandardMaterial({
+        map: maps.map,
+        emissiveMap: maps.emissiveMap,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.95,
+        roughness: 0.74,
+        metalness: 0.06
+      });
+    });
+  }
+
+  function paintFacade(seed, frame, glass) {
+    const size = 256;
+    const colorCanvas = document.createElement("canvas");
+    const glowCanvas = document.createElement("canvas");
+    colorCanvas.width = colorCanvas.height = size;
+    glowCanvas.width = glowCanvas.height = size;
+    const cg = colorCanvas.getContext("2d");
+    const eg = glowCanvas.getContext("2d");
+    const rng = mulberry32(seed);
+    cg.fillStyle = frame;
+    cg.fillRect(0, 0, size, size);
+    eg.fillStyle = "#000";
+    eg.fillRect(0, 0, size, size);
+    const cols = 4;
+    const rows = 5;
+    const gapX = 14;
+    const gapY = 16;
+    const cellW = size / cols;
+    const cellH = size / rows;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const px = x * cellW + gapX * 0.45;
+        const py = y * cellH + gapY * 0.4;
+        const ww = cellW - gapX;
+        const wh = cellH - gapY;
+        const lit = rng() > 0.4;
+        const warm = rng() > 0.22;
+        cg.fillStyle = lit ? (warm ? "#f2d7a4" : "#d5ecf8") : glass;
+        cg.fillRect(px, py, ww, wh);
+        if (lit) {
+          eg.fillStyle = warm ? "#f0c98a" : "#b7dff5";
+          eg.fillRect(px, py, ww, wh);
+        }
+      }
+    }
+    const map = new THREE.CanvasTexture(colorCanvas);
+    const emissiveMap = new THREE.CanvasTexture(glowCanvas);
+    for (const tex of [map, emissiveMap]) {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = 8;
+    }
+    return { map, emissiveMap };
+  }
+
+  function buildCity() {
+    const asphalt = paintNoise("#626b78", 5200, 30, 150);
+    const concrete = paintNoise("#c3beb4", 1800, 18, 10);
+    textures.push(asphalt, concrete);
+    const road = new THREE.Mesh(
+      new THREE.PlaneGeometry(1800, 1800),
+      new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.96, metalness: 0.02 })
+    );
+    road.rotation.x = -Math.PI / 2;
+    road.receiveShadow = true;
+    scene.add(road);
+
+    const sidewalkMat = new THREE.MeshStandardMaterial({ map: concrete, roughness: 0.94, metalness: 0.02 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: 0.92, metalness: 0.05 });
+    const plinthMats = [0x3a4048, 0x444038, 0x353c44].map((hex) => new THREE.MeshStandardMaterial({
+      color: hex,
+      roughness: 0.88,
+      metalness: 0.04
+    }));
+
+    for (let i = 0; i < GRID; i++) {
+      for (let k = 0; k < GRID; k++) {
+        const cx = (i - (GRID - 1) / 2) * CELL;
+        const cz = (k - (GRID - 1) / 2) * CELL;
+        blockRects.push({
+          minX: cx - BLOCK / 2,
+          maxX: cx + BLOCK / 2,
+          minZ: cz - BLOCK / 2,
+          maxZ: cz + BLOCK / 2
+        });
+        const pad = new THREE.Mesh(new THREE.BoxGeometry(BLOCK, SIDEWALK, BLOCK), sidewalkMat);
+        pad.position.set(cx, SIDEWALK / 2, cz);
+        pad.receiveShadow = true;
+        scene.add(pad);
+        const rng = mulberry32((Math.imul(i + 1, 374761393) ^ Math.imul(k + 1, 668265263)) >>> 0);
+        const landmark = (i === 1 || i === 2) && (k === 1 || k === 2);
+        const inset = 2.7;
+        fillBlock(
+          cx - BLOCK / 2 + inset,
+          cz - BLOCK / 2 + inset,
+          cx + BLOCK / 2 - inset,
+          cz + BLOCK / 2 - inset,
+          0,
+          rng,
+          landmark,
+          roofMat,
+          plinthMats
+        );
+      }
+    }
+    buildMarkings();
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    for (let i = 0; i < textures.length; i++) textures[i].anisotropy = Math.min(8, maxAniso);
+  }
+
+  function fillBlock(x0, z0, x1, z1, depth, rng, landmark, roofMat, plinthMats) {
+    const w = x1 - x0;
+    const d = z1 - z0;
+    if (w < 7 || d < 7) return;
+    const split = depth < 2 && Math.min(w, d) > 14 && rng() < 0.74;
+    if (!split) {
+      const shrinkX = Math.min(1.4, w * 0.1);
+      const shrinkZ = Math.min(1.4, d * 0.1);
+      const bw = Math.max(6, w - shrinkX);
+      const bd = Math.max(6, d - shrinkZ);
+      const ox = (rng() - 0.5) * Math.max(0, w - bw);
+      const oz = (rng() - 0.5) * Math.max(0, d - bd);
+      addBuilding(x0 + w / 2 + ox, z0 + d / 2 + oz, bw, bd, pickHeight(rng, landmark, Math.max(bw, bd)), rng, roofMat, plinthMats);
+      return;
+    }
+    const gap = 2.4 + rng() * 1.5;
+    const vertical = w >= d;
+    if (vertical && w > gap + 14) {
+      const cut = x0 + (w - gap) * (0.36 + rng() * 0.28);
+      fillBlock(x0, z0, cut, z1, depth + 1, rng, landmark, roofMat, plinthMats);
+      fillBlock(cut + gap, z0, x1, z1, depth + 1, rng, landmark, roofMat, plinthMats);
+    } else if (d > gap + 14) {
+      const cut = z0 + (d - gap) * (0.36 + rng() * 0.28);
+      fillBlock(x0, z0, x1, cut, depth + 1, rng, landmark, roofMat, plinthMats);
+      fillBlock(x0, cut + gap, x1, z1, depth + 1, rng, landmark, roofMat, plinthMats);
+    } else {
+      addBuilding((x0 + x1) / 2, (z0 + z1) / 2, w - 0.8, d - 0.8, pickHeight(rng, landmark, Math.max(w, d)), rng, roofMat, plinthMats);
+    }
+  }
+
+  function pickHeight(rng, landmark, footprint) {
+    let h = 16 + Math.pow(rng(), 0.48) * 52;
+    if (footprint < 15) h *= 1.12;
+    if (landmark) h += 18 + rng() * 36;
+    if (rng() > 0.9) h += 22;
+    return Math.max(15, Math.min(108, h));
+  }
+
+  function addBuilding(x, z, w, d, h, rng, roofMat, plinthMats) {
+    const plinthH = 1.35;
+    const roofH = 0.7;
+    const bodyH = Math.max(8, h - plinthH - roofH);
+    const facade = facades[Math.floor(rng() * facades.length)];
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w, plinthH, d), plinthMats[Math.floor(rng() * plinthMats.length)]);
+    plinth.position.set(x, SIDEWALK + plinthH / 2, z);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    const bodyGeo = new THREE.BoxGeometry(w, bodyH, d);
+    paintBoxUVs(bodyGeo, 3.15);
+    const body = new THREE.Mesh(bodyGeo, facade);
+    body.position.set(x, SIDEWALK + plinthH + bodyH / 2, z);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, roofH, d * 0.94), roofMat);
+    roof.position.set(x, SIDEWALK + plinthH + bodyH + roofH / 2, z);
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+    buildingGroup.add(plinth, body, roof);
+    const top = SIDEWALK + plinthH + bodyH + roofH;
+    colliders.push({
+      minX: x - w / 2,
+      maxX: x + w / 2,
+      minZ: z - d / 2,
+      maxZ: z + d / 2,
+      h: top
+    });
+  }
+
+  function paintBoxUVs(geo, tile) {
+    const position = geo.attributes.position;
+    const normal = geo.attributes.normal;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < position.count; i++) {
+      const nx = Math.abs(normal.getX(i));
+      const ny = Math.abs(normal.getY(i));
+      const nz = Math.abs(normal.getZ(i));
+      let u;
+      let v;
+      if (nx >= ny && nx >= nz) {
+        u = position.getZ(i) / tile;
+        v = position.getY(i) / tile;
+      } else if (ny >= nz) {
+        u = position.getX(i) / tile;
+        v = position.getZ(i) / tile;
+      } else {
+        u = position.getX(i) / tile;
+        v = position.getY(i) / tile;
+      }
+      uv.setXY(i, u, v);
+    }
+    uv.needsUpdate = true;
+  }
+
+  function buildMarkings() {
+    const template = new THREE.BoxGeometry(1, 1, 1);
+    const srcP = template.attributes.position.array;
+    const srcN = template.attributes.normal.array;
+    const srcI = template.index.array;
+    const whiteP = [];
+    const whiteN = [];
+    const yellowP = [];
+    const yellowN = [];
+    const half = STREET / 2 - 0.4;
+    const x0 = AV[0];
+    const x1 = AV[AV.length - 1];
+
+    function pushBox(P, N, x, y, z, w, h, d) {
+      for (let i = 0; i < srcI.length; i++) {
+        const vi = srcI[i] * 3;
+        P.push(srcP[vi] * w + x, srcP[vi + 1] * h + y, srcP[vi + 2] * d + z);
+        N.push(srcN[vi], srcN[vi + 1], srcN[vi + 2]);
+      }
+    }
+
+    for (let a = 0; a < AV.length; a++) {
+      const z = AV[a];
+      const gaps = streetGaps(x0, x1, AV, half);
+      for (let g = 0; g < gaps.length; g++) {
+        const a0 = gaps[g][0];
+        const b0 = gaps[g][1];
+        pushBox(yellowP, yellowN, (a0 + b0) / 2, 0.055, z - 0.28, b0 - a0, 0.04, 0.18);
+        pushBox(yellowP, yellowN, (a0 + b0) / 2, 0.055, z + 0.28, b0 - a0, 0.04, 0.18);
+        pushBox(whiteP, whiteN, (a0 + b0) / 2, 0.05, z - 15.4, b0 - a0, 0.035, 0.16);
+        pushBox(whiteP, whiteN, (a0 + b0) / 2, 0.05, z + 15.4, b0 - a0, 0.035, 0.16);
+        let x = a0 + 2;
+        while (x + 4 < b0) {
+          pushBox(whiteP, whiteN, x + 2, 0.052, z - 8.4, 4, 0.03, 0.16);
+          pushBox(whiteP, whiteN, x + 2, 0.052, z + 8.4, 4, 0.03, 0.16);
+          x += 9.5;
+        }
+      }
+      for (let g = 0; g < gaps.length; g++) {
+        const a0 = gaps[g][0];
+        const b0 = gaps[g][1];
+        const along = AV[a];
+        pushBox(yellowP, yellowN, along - 0.28, 0.055, (a0 + b0) / 2, 0.18, 0.04, b0 - a0);
+        pushBox(yellowP, yellowN, along + 0.28, 0.055, (a0 + b0) / 2, 0.18, 0.04, b0 - a0);
+        pushBox(whiteP, whiteN, along - 15.4, 0.05, (a0 + b0) / 2, 0.16, 0.035, b0 - a0);
+        pushBox(whiteP, whiteN, along + 15.4, 0.05, (a0 + b0) / 2, 0.16, 0.035, b0 - a0);
+        let zc = a0 + 2;
+        while (zc + 4 < b0) {
+          pushBox(whiteP, whiteN, along - 8.4, 0.052, zc + 2, 0.16, 0.03, 4);
+          pushBox(whiteP, whiteN, along + 8.4, 0.052, zc + 2, 0.16, 0.03, 4);
+          zc += 9.5;
+        }
+      }
+    }
+
+    for (let i = 0; i < AV.length; i++) {
+      for (let k = 0; k < AV.length; k++) {
+        addCrosswalk(pushBox, whiteP, whiteN, AV[i], AV[k]);
+      }
+    }
+
+    scene.add(markMesh(whiteP, whiteN, 0xf4f7fb));
+    scene.add(markMesh(yellowP, yellowN, 0xf0c43a));
+    template.dispose();
+
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xffe14a });
+    const alongX = Math.abs(gate.dx) >= Math.abs(gate.dz);
+    const line = new THREE.Mesh(new THREE.BoxGeometry(alongX ? 0.55 : 14, 0.05, alongX ? 14 : 0.55), lineMat);
+    line.position.set(gate.x, 0.07, gate.z);
+    scene.add(line);
+  }
+
+  function addCrosswalk(pushBox, P, N, ix, iz) {
+    const arm = STREET / 2 + 2.3;
+    for (let s = -3; s <= 3; s++) {
+      const o = s * 2.15;
+      pushBox(P, N, ix + o, 0.06, iz + arm, 1.35, 0.03, 3.1);
+      pushBox(P, N, ix + o, 0.06, iz - arm, 1.35, 0.03, 3.1);
+      pushBox(P, N, ix + arm, 0.06, iz + o, 3.1, 0.03, 1.35);
+      pushBox(P, N, ix - arm, 0.06, iz + o, 3.1, 0.03, 1.35);
+    }
+  }
+
+  function markMesh(positions, normals, color) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+    geo.computeBoundingSphere();
+    const mat = new THREE.MeshBasicMaterial({ color });
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = -2;
+    mat.polygonOffsetUnits = -2;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = false;
+    mesh.castShadow = false;
+    return mesh;
+  }
+
+  function streetGaps(from, to, centers, half) {
+    const cuts = centers.map((c) => [c - half, c + half]).sort((a, b) => a[0] - b[0]);
+    const out = [];
+    let cursor = from;
+    for (let i = 0; i < cuts.length; i++) {
+      const a = cuts[i][0];
+      const b = cuts[i][1];
+      if (b <= from || a >= to) continue;
+      const left = Math.max(from, cursor);
+      const right = Math.min(a, to);
+      if (right - left > 2) out.push([left, right]);
+      cursor = Math.max(cursor, b);
+    }
+    if (to - cursor > 2) out.push([cursor, to]);
+    return out;
+  }
+
+  function buildCourse() {
+    const segs = [];
+    let total = 0;
+    for (let i = 0; i < PATH.length - 1; i++) {
+      const x0 = PATH[i][0];
+      const z0 = PATH[i][1];
+      const x1 = PATH[i + 1][0];
+      const z1 = PATH[i + 1][1];
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      segs.push({
+        x0, z0, len, start: total,
+        dx: (x1 - x0) / len,
+        dz: (z1 - z0) / len
+      });
+      total += len;
+    }
+    function sample(dist) {
+      const d = clamp(dist, 0, total - 0.001);
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        if (d <= s.start + s.len) {
+          const t = d - s.start;
+          return { x: s.x0 + s.dx * t, z: s.z0 + s.dz * t, dx: s.dx, dz: s.dz };
+        }
+      }
+      const last = segs[segs.length - 1];
+      return { x: last.x0 + last.dx * last.len, z: last.z0 + last.dz * last.len, dx: last.dx, dz: last.dz };
+    }
+    const spawn = sample(0);
+    const g = sample(GATE_DIST);
+    const gatePoint = {
+      x: g.x, y: 4.5, z: g.z, dx: g.dx, dz: g.dz, radius: 8.8, kind: "gate"
+    };
+    const ringPoints = [];
+    for (let d = GATE_DIST + RING_SPACING; d < total - 70; d += RING_SPACING) {
+      const p = sample(d);
+      const idx = ringPoints.length;
+      const y = RING_HEIGHTS[idx % RING_HEIGHTS.length];
+      const radius = y < 6 ? 8.6 : y < 10 ? 7.4 : 6.3;
+      ringPoints.push({ x: p.x, y, z: p.z, dx: p.dx, dz: p.dz, radius, kind: "ring" });
+    }
+    return {
+      spawn: { x: spawn.x, z: spawn.z, yaw: Math.atan2(-spawn.dx, -spawn.dz) },
+      gate: gatePoint,
+      rings: ringPoints,
+      length: total
+    };
+  }
+
+  function buildGateMesh() {
+    const group = new THREE.Group();
+    group.position.set(gate.x, 0, gate.z);
+    group.rotation.y = Math.atan2(gate.dx, gate.dz);
+    const accent = new THREE.MeshStandardMaterial({
+      color: 0x14181d,
+      roughness: 0.4,
+      metalness: 0.55,
+      emissive: 0x36d7ff,
+      emissiveIntensity: 0.8
+    });
+    const pillarGeo = new THREE.BoxGeometry(0.85, 8.6, 0.85);
+    const left = new THREE.Mesh(pillarGeo, accent);
+    const right = new THREE.Mesh(pillarGeo, accent);
+    left.position.set(-8, 4.3, 0);
+    right.position.set(8, 4.3, 0);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(16.8, 0.7, 0.7), accent);
+    bar.position.set(0, 8.5, 0);
+    const banner = new THREE.Mesh(
+      new THREE.BoxGeometry(15.2, 1.15, 0.12),
+      new THREE.MeshBasicMaterial({ map: checkerTexture(), color: 0xf2f6f8 })
+    );
+    banner.position.set(0, 7.55, 0);
+    group.add(left, right, bar, banner);
+    scene.add(group);
+    gate.accent = accent;
+    gate.banner = banner.material;
+    gate.group = group;
+  }
+
+  function checkerTexture() {
+    const c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 16;
+    const g = c.getContext("2d");
+    for (let i = 0; i < 8; i++) {
+      g.fillStyle = i % 2 === 0 ? "#111418" : "#f4f7fb";
+      g.fillRect(i * 8, 0, 8, 16);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    textures.push(tex);
+    return tex;
+  }
+
+  function buildRingMeshes() {
+    for (let i = 0; i < rings.length; i++) {
+      const ring = rings[i];
+      const group = new THREE.Group();
+      group.position.set(ring.x, ring.y, ring.z);
+      group.rotation.y = Math.atan2(ring.dx, ring.dz);
+      const mat = new THREE.MeshBasicMaterial({ color: 0x37c6e6 });
+      const mesh = new THREE.Mesh(new THREE.TorusGeometry(ring.radius, 0.26, 8, 28), mat);
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: 0x8af6ff,
+        transparent: true,
+        opacity: 0.2,
+        depthWrite: false
+      });
+      const glow = new THREE.Mesh(new THREE.TorusGeometry(ring.radius, 0.55, 8, 24), glowMat);
+      group.add(mesh, glow);
+      scene.add(group);
+      ring.group = group;
+      ring.mat = mat;
+      ring.glow = glowMat;
+    }
+  }
+
+  function makeBeam(radius, color, opacity) {
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, 1, 7, 1),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: opacity < 1,
+        opacity,
+        depthWrite: opacity >= 1
+      })
+    );
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    return mesh;
+  }
+
+  function paintNoise(hex, specks, alpha, repeat) {
+    const c = document.createElement("canvas");
+    c.width = 256;
+    c.height = 256;
+    const g = c.getContext("2d");
+    g.fillStyle = hex;
+    g.fillRect(0, 0, 256, 256);
+    const rng = mulberry32(hex.length * 999 + specks);
+    for (let i = 0; i < specks; i++) {
+      const v = 30 + Math.floor(rng() * 50);
+      g.fillStyle = "rgba(" + v + "," + v + "," + (v + 5) + "," + (alpha / 255) + ")";
+      g.fillRect(rng() * 256, rng() * 256, 2, 2);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeat, repeat);
+    return tex;
+  }
+
+  function formatTime(t) {
+    if (!Number.isFinite(t) || t < 0) t = 0;
+    const m = Math.floor(t / 60);
+    const s = Math.floor(t % 60);
+    const ms = Math.floor((t - Math.floor(t)) * 1000);
+    return m + ":" + String(s).padStart(2, "0") + "." + String(ms).padStart(3, "0");
+  }
+
+  function clamp(v, a, b) {
+    return Math.max(a, Math.min(b, v));
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  if (automated) {
+    const api = {
+      start: startGame,
+      restart,
+      get frames() { return frames; },
+      setManual(on) { rafOn = !on; },
+      tick(dt) { advance(dt, performance.now()); },
+      teleport(x, y, z) {
+        pos.set(x, y, z);
+        frameStart.copy(pos);
+        armCheckpoint();
+        applyLook();
+      },
+      forward() {
+        const d = new THREE.Vector3();
+        camera.getWorldDirection(d);
+        return { x: d.x, y: d.y, z: d.z };
+      },
+      setVelocity(x, y, z) { vel.set(x, y, z); },
+      lookAt(x, y, z) {
+        const dx = x - pos.x;
+        const dy = y - pos.y;
+        const dz = z - pos.z;
+        const len = Math.hypot(dx, dy, dz) || 1;
+        pitch = Math.asin(clamp(dy / len, -1, 1));
+        yaw = Math.atan2(-dx, -dz);
+        applyLook();
+        updateAim();
+      },
+      holdWeb(on) { forceWeb = on; },
+      pressJump() { spaceEdge = true; },
+      colliders() {
+        return colliders.map((c) => ({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, h: c.h }));
+      },
+      avenues() { return AV.slice(); },
+      course() {
+        const pack = (p) => ({ x: p.x, y: p.y, z: p.z, dx: p.dx, dz: p.dz, radius: p.radius, kind: p.kind });
+        return {
+          spawn: { x: course.spawn.x, z: course.spawn.z, y: EYE, yaw: course.spawn.yaw },
+          gate: pack(gate),
+          rings: rings.map(pack),
+          length: course.length
+        };
+      },
+      aim() {
+        if (!aimHit) return null;
+        return {
+          distance: aimHit.distance,
+          x: aimHit.point.x,
+          y: aimHit.point.y,
+          z: aimHit.point.z
+        };
+      },
+      crosshair() { return crosshair.className; },
+      state() {
+        return {
+          x: pos.x, y: pos.y, z: pos.z,
+          vx: vel.x, vy: vel.y, vz: vel.z,
+          speed: Math.hypot(vel.x, vel.y, vel.z),
+          yaw, pitch, swinging, grounded,
+          stage, raceTime, clockRunning, finished, sessionStarted,
+          webVisible: web.visible,
+          ringCount: rings.length,
+          buildings: buildingGroup.children.length,
+          paused: isPaused()
+        };
+      }
+    };
+    Object.defineProperty(globalThis, "__spider", { value: api });
+  }
+}
+</script>
+</body>
+</html>
