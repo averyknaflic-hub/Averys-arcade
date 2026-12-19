@@ -614,6 +614,14 @@ function boot(THREE) {
   let yaw = course.spawn.yaw;
   let pitch = course.spawn.pitch;
   let grounded = true;
+  let airTime = 0;
+  let fallSpeed = 0;
+  let rolling = false;
+  let rollT = 0;
+  let rollPitch = 0;
+  let rollDip = 0;
+  let rollTilt = 0;
+  const ROLL_DUR = 0.52;
   let coyote = COYOTE;
   let jumpBuffer = 0;
   let swinging = false;
@@ -732,6 +740,13 @@ function boot(THREE) {
     coyote = COYOTE;
     jumpBuffer = 0;
     swinging = false;
+    rolling = false;
+    rollT = 0;
+    rollPitch = 0;
+    rollDip = 0;
+    rollTilt = 0;
+    airTime = 0;
+    fallSpeed = 0;
     ropeLen = 0;
     swingAge = 0;
     webGrow = 1;
@@ -956,6 +971,12 @@ function boot(THREE) {
       const held = webMouse || keys.has("KeyE") || webTouch || forceWeb;
       if (spaceEdge) {
         spaceEdge = false;
+        if (rolling) {
+          rolling = false;
+          rollPitch = 0;
+          rollDip = 0;
+          rollTilt = 0;
+        }
         if (swinging) {
           releaseWeb(SPACE_BOOST);
           webLatched = true;
@@ -1035,8 +1056,31 @@ function boot(THREE) {
     pos.y += vel.y * dt;
     pos.z += vel.z * dt;
     if (swinging) constrainRope();
+    const groundedBefore = grounded;
+    const impact = vel.y;
     resolveWorld(stepStartY);
     if (swinging) constrainRope();
+    if (!grounded) {
+      airTime += dt;
+      fallSpeed = Math.min(fallSpeed, impact);
+    } else {
+      if (!groundedBefore && airTime > 0.14 && fallSpeed < -7 && !swinging) beginRoll();
+      airTime = 0;
+      fallSpeed = 0;
+    }
+    if (rolling) {
+      rollT += dt;
+      const u = Math.min(1, rollT / ROLL_DUR);
+      rollPitch = u * Math.PI * 2;
+      rollDip = Math.sin(u * Math.PI) * 0.92;
+      rollTilt = Math.sin(u * Math.PI) * 0.42;
+      if (u >= 1) {
+        rolling = false;
+        rollPitch = 0;
+        rollDip = 0;
+        rollTilt = 0;
+      }
+    }
 
     if (grounded) coyote = COYOTE;
     else coyote -= dt;
@@ -1106,6 +1150,10 @@ function boot(THREE) {
     webShots += 1;
     wristSide = Math.abs(side) < 1.2 ? (webShots % 2 ? 1 : -1) : (side >= 0 ? 1 : -1);
     swinging = true;
+    rolling = false;
+    rollPitch = 0;
+    rollDip = 0;
+    rollTilt = 0;
     swingAge = 0;
     webGrow = 0;
     grounded = false;
@@ -1186,6 +1234,21 @@ function boot(THREE) {
     roll += (target - roll) * Math.min(1, dt * 5.5);
   }
 
+  function beginRoll() {
+    rolling = true;
+    rollT = 0;
+    const hs = Math.hypot(vel.x, vel.z);
+    let dx = -Math.sin(yaw);
+    let dz = -Math.cos(yaw);
+    if (hs > 1.2) {
+      dx = vel.x / hs;
+      dz = vel.z / hs;
+    }
+    const surge = Math.max(hs, 12);
+    vel.x = dx * surge;
+    vel.z = dz * surge;
+  }
+
   function resolveWorld(stepStartY) {
     let floor = groundHeight(pos.x, pos.z);
     const prevFeet = stepStartY - EYE;
@@ -1193,8 +1256,8 @@ function boot(THREE) {
       for (let i = 0; i < colliders.length; i++) {
         const c = colliders[i];
         const feet = pos.y - EYE;
-        const over = pos.x > c.minX && pos.x < c.maxX && pos.z > c.minZ && pos.z < c.maxZ;
-        if (over && prevFeet >= c.h - 0.08 && feet <= c.h + 0.15 && vel.y <= 4) {
+        const over = pos.x >= c.minX - 0.08 && pos.x <= c.maxX + 0.08 && pos.z >= c.minZ - 0.08 && pos.z <= c.maxZ + 0.08;
+        if (over && prevFeet >= c.h - 0.45 && feet <= c.h + 0.25 && vel.y <= 6) {
           floor = Math.max(floor, c.h);
           continue;
         }
@@ -1307,10 +1370,11 @@ function boot(THREE) {
 
   function applyLook() {
     camera.position.copy(pos);
+    camera.position.y = pos.y - rollDip;
     camera.rotation.order = "YXZ";
-    camera.rotation.x = pitch;
+    camera.rotation.x = pitch + rollPitch;
     camera.rotation.y = yaw;
-    camera.rotation.z = roll;
+    camera.rotation.z = roll + rollTilt;
     camera.updateMatrixWorld();
   }
 
@@ -1873,25 +1937,218 @@ function boot(THREE) {
         pad.receiveShadow = true;
         scene.add(pad);
         const rng = mulberry32((Math.imul(i + 1, 374761393) ^ Math.imul(k + 1, 668265263)) >>> 0);
-        const landmark = (i === 1 || i === 2) && (k === 1 || k === 2);
         const inset = 2.7;
-        fillBlock(
-          cx - BLOCK / 2 + inset,
-          cz - BLOCK / 2 + inset,
-          cx + BLOCK / 2 - inset,
-          cz + BLOCK / 2 - inset,
-          0,
-          rng,
-          landmark,
-          roofMat,
-          podiumMats
-        );
+        const x0 = cx - BLOCK / 2 + inset;
+        const z0 = cz - BLOCK / 2 + inset;
+        const x1 = cx + BLOCK / 2 - inset;
+        const z1 = cz + BLOCK / 2 - inset;
+        if (i === 1 && k === 2) addEmpireState(cx, cz);
+        else if (i === 2 && k === 2) addChrysler(cx, cz);
+        else if (i === 2 && k === 1) addOneWTC(cx, cz);
+        else if (i === 1 && k === 1) addFlatiron(cx, cz);
+        else if (i === 0 && k === 2) addParkTower(cx, cz);
+        else fillNYCBlock(x0, z0, x1, z1, rng, roofMat, podiumMats);
       }
     }
     buildMarkings();
     buildStreetDetails();
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     for (let i = 0; i < textures.length; i++) textures[i].anisotropy = Math.min(8, maxAniso);
+  }
+
+  function solidBox(x, z, w, d, y0, h, mat, roof) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y0 + h / 2, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    buildingGroup.add(mesh);
+    colliders.push({
+      minX: x - w / 2,
+      maxX: x + w / 2,
+      minZ: z - d / 2,
+      maxZ: z + d / 2,
+      h: y0 + h
+    });
+    if (roof) roofs.push({ x, z, w, d, top: y0 + h, tall: y0 + h > 110, rng: 0.7 });
+    return mesh;
+  }
+
+  function spireAt(x, z, y0, h, mat) {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.55, h, 6), mat);
+    mesh.position.set(x, y0 + h / 2, z);
+    mesh.castShadow = true;
+    buildingGroup.add(mesh);
+  }
+
+  function limestoneMaterial() {
+    const c = document.createElement("canvas");
+    c.width = 256;
+    c.height = 256;
+    const g = c.getContext("2d");
+    g.fillStyle = "#d9d0c1";
+    g.fillRect(0, 0, 256, 256);
+    g.strokeStyle = "rgba(120,108,92,0.45)";
+    for (let y = 0; y < 256; y += 16) {
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(256, y);
+      g.stroke();
+    }
+    for (let y = 8; y < 256; y += 32) {
+      for (let x = 8; x < 256; x += 28) {
+        g.fillStyle = "#6d7c88";
+        g.fillRect(x, y, 14, 18);
+      }
+    }
+    const tex = finishTexture(c);
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.78, metalness: 0.04 });
+  }
+
+  function silverCrownMaterial() {
+    const c = document.createElement("canvas");
+    c.width = 256;
+    c.height = 256;
+    const g = c.getContext("2d");
+    const grd = g.createLinearGradient(0, 0, 0, 256);
+    grd.addColorStop(0, "#f4f7fb");
+    grd.addColorStop(1, "#8e99a6");
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 256, 256);
+    g.fillStyle = "#1c242c";
+    for (let y = 18; y < 240; y += 36) {
+      for (let x = 16; x < 240; x += 40) {
+        g.beginPath();
+        g.moveTo(x, y + 22);
+        g.lineTo(x + 14, y);
+        g.lineTo(x + 28, y + 22);
+        g.closePath();
+        g.fill();
+      }
+    }
+    const tex = finishTexture(c);
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.28, metalness: 0.55 });
+  }
+
+  function addEmpireState(x, z) {
+    const stone = limestoneMaterial();
+    solidBox(x, z, 28, 22, 0, 38, stone, true);
+    solidBox(x, z, 22, 16, 38, 28, stone, true);
+    solidBox(x, z, 16, 12, 66, 26, stone, true);
+    solidBox(x, z, 10, 8, 92, 28, stone, true);
+    solidBox(x, z, 6, 5, 120, 16, stone, false);
+    spireAt(x, z, 136, 22, stone);
+  }
+
+  function addChrysler(x, z) {
+    const stone = limestoneMaterial();
+    const silver = silverCrownMaterial();
+    solidBox(x, z, 24, 20, 0, 78, stone, false);
+    solidBox(x, z, 18, 15, 78, 10, silver, true);
+    solidBox(x, z, 14, 12, 88, 8, silver, true);
+    solidBox(x, z, 10, 9, 96, 7, silver, true);
+    solidBox(x, z, 6.5, 6, 103, 6, silver, false);
+    spireAt(x, z, 109, 28, silver);
+  }
+
+  function addOneWTC(x, z) {
+    const glass = facades[0];
+    solidBox(x, z, 22, 22, 0, 28, glass, false);
+    solidBox(x, z, 18, 18, 28, 36, glass, false);
+    solidBox(x, z, 14, 14, 64, 40, glass, true);
+    solidBox(x, z, 10, 10, 104, 28, glass, false);
+    spireAt(x, z, 132, 30, glass);
+  }
+
+  function addParkTower(x, z) {
+    const glass = facades[0];
+    const shaft = new THREE.BoxGeometry(13, 148, 13);
+    paintBoxUVs(shaft, 4.6);
+    const mesh = new THREE.Mesh(shaft, glass);
+    mesh.position.set(x, 74, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    buildingGroup.add(mesh);
+    colliders.push({ minX: x - 6.5, maxX: x + 6.5, minZ: z - 6.5, maxZ: z + 6.5, h: 148 });
+    roofs.push({ x, z, w: 13, d: 13, top: 148, tall: true, rng: 0.4 });
+  }
+
+  function addFlatiron(x, z) {
+    const stone = limestoneMaterial();
+    const h = 92;
+    const tri = [
+      [x + 15, z],
+      [x - 8, z - 7.2],
+      [x - 8, z + 7.2]
+    ];
+    const positions = [];
+    const normals = [];
+    function triFace(a, b, c) {
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      for (let i = 0; i < 3; i++) normals.push(nx, ny, nz);
+    }
+    const top = tri.map((p) => [p[0], h, p[1]]);
+    const bot = tri.map((p) => [p[0], 0, p[1]]);
+    triFace(top[0], top[1], top[2]);
+    triFace(bot[0], bot[2], bot[1]);
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3;
+      triFace(bot[i], bot[j], top[j]);
+      triFace(bot[i], top[j], top[i]);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+    const mesh = new THREE.Mesh(geo, stone);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    buildingGroup.add(mesh);
+    colliders.push({ minX: x - 8, maxX: x + 15, minZ: z - 7.2, maxZ: z + 7.2, h });
+    roofs.push({ x, z, w: 16, d: 12, top: h, tall: false, rng: 0.2 });
+  }
+
+  function fillNYCBlock(x0, z0, x1, z1, rng, roofMat, podiumMats) {
+    const w = x1 - x0;
+    const d = z1 - z0;
+    const gap = 2.6;
+    const split = Math.min(w, d) > 16 && rng() < 0.7;
+    if (!split) {
+      addNYCTower((x0 + x1) / 2, (z0 + z1) / 2, w - 1.2, d - 1.2, rng, roofMat, podiumMats);
+      return;
+    }
+    if (w >= d) {
+      const cut = x0 + (w - gap) * (0.42 + rng() * 0.16);
+      addNYCTower((x0 + cut) / 2, (z0 + z1) / 2, cut - x0 - 0.4, d - 0.8, rng, roofMat, podiumMats);
+      addNYCTower((cut + gap + x1) / 2, (z0 + z1) / 2, x1 - cut - gap - 0.4, d - 0.8, rng, roofMat, podiumMats);
+    } else {
+      const cut = z0 + (d - gap) * (0.42 + rng() * 0.16);
+      addNYCTower((x0 + x1) / 2, (z0 + cut) / 2, w - 0.8, cut - z0 - 0.4, rng, roofMat, podiumMats);
+      addNYCTower((x0 + x1) / 2, (cut + gap + z1) / 2, w - 0.8, z1 - cut - gap - 0.4, rng, roofMat, podiumMats);
+    }
+  }
+
+  function addNYCTower(x, z, w, d, rng, roofMat, podiumMats) {
+    if (w < 6 || d < 6) return;
+    const brick = rng() < 0.46;
+    const h = brick ? 42 + rng() * 28 : 96 + rng() * 52;
+    const mat = brick ? facades[1] : facades[Math.floor(rng() * facades.length)];
+    const podiumH = 5;
+    solidBox(x, z, w, d, 0, podiumH, podiumMats[Math.floor(rng() * podiumMats.length)], false);
+    if (!brick && h > 120) {
+      solidBox(x, z, w * 0.92, d * 0.92, podiumH, h - 28, mat, false);
+      solidBox(x, z, w * 0.72, d * 0.72, h - 28, 22, mat, true);
+    } else {
+      solidBox(x, z, w * 0.94, d * 0.94, podiumH, h - podiumH, mat, true);
+    }
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.7, 0.3, d * 0.7), roofMat);
+    roof.position.set(x, h + 0.2, z);
+    buildingGroup.add(roof);
   }
 
   function fillBlock(x0, z0, x1, z1, depth, rng, landmark, roofMat, podiumMats) {
@@ -2571,7 +2828,8 @@ function boot(THREE) {
           x: pos.x, y: pos.y, z: pos.z,
           vx: vel.x, vy: vel.y, vz: vel.z,
           speed: Math.hypot(vel.x, vel.y, vel.z),
-          yaw, pitch, swinging, grounded,
+          yaw, pitch, swinging, grounded, rolling, rollT, rollPitch, rollDip,
+          camY: camera.position.y, camPitch: camera.rotation.x,
           stage, raceTime, clockRunning, finished, sessionStarted,
           webVisible: web.visible,
           webGrow,
