@@ -323,7 +323,7 @@
     <h1>SPIDER RACER</h1>
     <p id="menu-status">Loading the city…</p>
     <div id="menu-body" hidden>
-      <p>Race the streets, then fire a web and pendulum through the glowing gates.</p>
+      <p>Leap from the rooftop and swing the skyline through the glowing gates.</p>
       <ul id="controls"></ul>
       <button id="play" class="primary" type="button">Click to start</button>
     </div>
@@ -450,8 +450,8 @@ function boot(THREE) {
   const JUMP = 10.5;
   const COYOTE = 0.12;
   const JUMP_BUFFER = 0.12;
-  const ZIP = 16;
-  const WEB_RANGE = 120;
+  const ZIP = 18;
+  const WEB_RANGE = 200;
   const MIN_ATTACH = 6;
   const MIN_ROPE = 12;
   const REEL_BURST = 10;
@@ -485,7 +485,7 @@ function boot(THREE) {
     [-160, 160],
     [-160, 80]
   ];
-  const RING_HEIGHTS = [4.8, 9.2, 13.5, 6.2, 15.2, 5.5, 11, 7.6];
+  const RING_HEIGHTS = [34, 52, 40, 61, 28, 55, 44, 64, 37, 58, 47];
 
   const canvas = document.getElementById("view");
   const crosshair = document.getElementById("crosshair");
@@ -590,6 +590,7 @@ function boot(THREE) {
   const gate = course.gate;
   const rings = course.rings;
   buildCity();
+  placeLaunch();
   buildGateMesh();
   buildRingMeshes();
   const web = makeBeam(0.04, 0xf7fbff, 1);
@@ -605,13 +606,13 @@ function boot(THREE) {
   buildingGroup.traverse((obj) => { obj.matrixAutoUpdate = false; });
   detailGroup.traverse((obj) => { obj.matrixAutoUpdate = false; });
 
-  const pos = new THREE.Vector3(course.spawn.x, EYE, course.spawn.z);
+  const pos = new THREE.Vector3(course.spawn.x, course.spawn.y, course.spawn.z);
   const vel = new THREE.Vector3();
   const anchor = new THREE.Vector3();
   const frameStart = new THREE.Vector3().copy(pos);
   const prevSample = new THREE.Vector3().copy(pos);
   let yaw = course.spawn.yaw;
-  let pitch = 0;
+  let pitch = course.spawn.pitch;
   let grounded = true;
   let coyote = COYOTE;
   let jumpBuffer = 0;
@@ -644,7 +645,7 @@ function boot(THREE) {
   let joyX = 0;
   let joyY = 0;
   const raycaster = new THREE.Raycaster();
-  raycaster.far = 180;
+  raycaster.far = 260;
   const ndc = new THREE.Vector2(0, 0);
   const _fwd = new THREE.Vector3();
   const _flat = new THREE.Vector3();
@@ -722,10 +723,10 @@ function boot(THREE) {
 
   function restart() {
     if (!sessionStarted || dead) return;
-    pos.set(course.spawn.x, EYE, course.spawn.z);
+    pos.set(course.spawn.x, course.spawn.y, course.spawn.z);
     vel.set(0, 0, 0);
     yaw = course.spawn.yaw;
-    pitch = 0;
+    pitch = course.spawn.pitch;
     roll = 0;
     grounded = true;
     coyote = COYOTE;
@@ -1018,7 +1019,11 @@ function boot(THREE) {
       vel.x *= damp;
       vel.y *= damp;
       vel.z *= damp;
-      if (swingAge < 0.45) ropeLen = Math.max(MIN_ROPE, ropeLen - REEL_BURST * dt);
+      const climbing = anchor.y - pos.y > 16;
+      if (climbing || swingAge < 0.45) {
+        const reel = climbing ? 24 : REEL_BURST;
+        ropeLen = Math.max(MIN_ROPE, ropeLen - reel * dt);
+      }
     }
 
     vel.y -= GRAVITY * dt;
@@ -1037,7 +1042,7 @@ function boot(THREE) {
     else coyote -= dt;
 
     if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) {
-      pos.set(course.spawn.x, EYE, course.spawn.z);
+      pos.set(course.spawn.x, course.spawn.y, course.spawn.z);
       vel.set(0, 0, 0);
       swinging = false;
     }
@@ -1152,7 +1157,7 @@ function boot(THREE) {
       vel.y -= oy * radial;
       vel.z -= oz * radial;
     }
-    if (swingAge < 0.38 && ropeLen > MIN_ROPE + 0.5) {
+    if ((swingAge < 0.38 || anchor.y - pos.y > 16) && ropeLen > MIN_ROPE + 0.5) {
       const inwardNow = -(vel.x * ox + vel.y * oy + vel.z * oz);
       if (inwardNow < MIN_INWARD) {
         const add = MIN_INWARD - inwardNow;
@@ -1920,11 +1925,11 @@ function boot(THREE) {
   }
 
   function pickHeight(rng, landmark, footprint) {
-    let h = 16 + Math.pow(rng(), 0.48) * 52;
-    if (footprint < 15) h *= 1.12;
-    if (landmark) h += 18 + rng() * 36;
-    if (rng() > 0.9) h += 22;
-    return Math.max(15, Math.min(108, h));
+    let h = 88 + Math.pow(rng(), 0.5) * 48;
+    if (footprint < 15) h += 10;
+    if (landmark) h += 18 + rng() * 26;
+    if (rng() > 0.8) h += 16;
+    return Math.max(86, Math.min(168, h));
   }
 
   function addBuilding(x, z, w, d, h, rng, roofMat, podiumMats) {
@@ -1951,7 +1956,7 @@ function boot(THREE) {
     roof.receiveShadow = true;
     buildingGroup.add(podium, body, roof);
     const top = SIDEWALK + podiumH + bodyH + parapetH;
-    roofs.push({ x, z, w, d, top, tall: h > 48, rng: rng() });
+    roofs.push({ x, z, w, d, top, tall: h > 110, rng: rng() });
     colliders.push({
       minX: x - w / 2,
       maxX: x + w / 2,
@@ -2363,27 +2368,46 @@ function boot(THREE) {
     const spawn = sample(0);
     const g = sample(GATE_DIST);
     const gatePoint = {
-      x: g.x, y: 4.5, z: g.z, dx: g.dx, dz: g.dz, radius: 8.8, kind: "gate"
+      x: g.x, y: 38, z: g.z, dx: g.dx, dz: g.dz, radius: 10, kind: "gate"
     };
     const ringPoints = [];
     for (let d = GATE_DIST + RING_SPACING; d < total - 70; d += RING_SPACING) {
       const p = sample(d);
       const idx = ringPoints.length;
       const y = RING_HEIGHTS[idx % RING_HEIGHTS.length];
-      const radius = y < 6 ? 8.6 : y < 10 ? 7.4 : 6.3;
-      ringPoints.push({ x: p.x, y, z: p.z, dx: p.dx, dz: p.dz, radius, kind: "ring" });
+      ringPoints.push({ x: p.x, y, z: p.z, dx: p.dx, dz: p.dz, radius: 8.4, kind: "ring" });
     }
     return {
-      spawn: { x: spawn.x, z: spawn.z, yaw: Math.atan2(-spawn.dx, -spawn.dz) },
+      spawn: { x: spawn.x, z: spawn.z, y: 46, yaw: Math.atan2(-spawn.dx, -spawn.dz), pitch: -0.2 },
       gate: gatePoint,
       rings: ringPoints,
       length: total
     };
   }
 
+  function placeLaunch() {
+    const ledgeH = 46.2;
+    const x = gate.x - 8;
+    const z = gate.z - 15.5;
+    const ledge = new THREE.Mesh(
+      new THREE.BoxGeometry(7.2, 1.2, 4.4),
+      new THREE.MeshStandardMaterial({ color: 0x8d8982, roughness: 0.82, metalness: 0.06 })
+    );
+    ledge.position.set(x, ledgeH - 0.6, z);
+    ledge.castShadow = true;
+    ledge.receiveShadow = true;
+    scene.add(ledge);
+    colliders.push({ minX: x - 3.6, maxX: x + 3.6, minZ: z - 2.2, maxZ: z + 2.2, h: ledgeH });
+    course.spawn.x = x;
+    course.spawn.z = z;
+    course.spawn.y = ledgeH + EYE;
+    course.spawn.yaw = Math.atan2(-(gate.x - x), -(gate.z - z));
+    course.spawn.pitch = -0.08;
+  }
+
   function buildGateMesh() {
     const group = new THREE.Group();
-    group.position.set(gate.x, 0, gate.z);
+    group.position.set(gate.x, gate.y - 4.5, gate.z);
     group.rotation.y = Math.atan2(gate.dx, gate.dz);
     const accent = new THREE.MeshStandardMaterial({
       color: 0x14181d,
@@ -2526,7 +2550,7 @@ function boot(THREE) {
       course() {
         const pack = (p) => ({ x: p.x, y: p.y, z: p.z, dx: p.dx, dz: p.dz, radius: p.radius, kind: p.kind });
         return {
-          spawn: { x: course.spawn.x, z: course.spawn.z, y: EYE, yaw: course.spawn.yaw },
+          spawn: { x: course.spawn.x, z: course.spawn.z, y: course.spawn.y, yaw: course.spawn.yaw, pitch: course.spawn.pitch },
           gate: pack(gate),
           rings: rings.map(pack),
           length: course.length
