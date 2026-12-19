@@ -586,6 +586,7 @@ function boot(THREE) {
   const detailGroup = new THREE.Group();
   const roofs = [];
   const farLots = [];
+  let roofSurface = null;
   scene.add(buildingGroup);
   scene.add(detailGroup);
   const course = buildCourse();
@@ -624,13 +625,13 @@ function boot(THREE) {
   let rollDip = 0;
   let rollTilt = 0;
   let rollShoulder = 0;
-  const ROLL_DUR = 0.62;
+  const ROLL_DUR = 0.82;
   let flipping = false;
   let flipT = 0;
   let flipPitch = 0;
   let flipTilt = 0;
   let flipEdge = false;
-  const FLIP_DUR = 0.5;
+  const FLIP_DUR = 0.84;
   let coyote = COYOTE;
   let jumpBuffer = 0;
   let swinging = false;
@@ -1092,16 +1093,16 @@ function boot(THREE) {
       airTime = 0;
       fallSpeed = 0;
     }
+    const animDt = Math.min(dt, 0.05);
     if (rolling) {
-      rollT += dt;
+      rollT += animDt;
       const u = Math.min(1, rollT / ROLL_DUR);
-      const spin = u * u * (3 - 2 * u);
+      const spin = smoother(u);
+      const tuck = Math.sin(spin * Math.PI);
       rollPitch = -spin * Math.PI * 2;
-      const crouch = u < 0.16 ? u / 0.16 : 1;
-      const recover = u > 0.72 ? (1 - u) / 0.28 : 1;
-      rollDip = crouch * recover * (0.42 + Math.sin(Math.min(1, u / 0.55) * Math.PI) * 0.58);
-      rollTilt = Math.sin(spin * Math.PI) * 0.5;
-      rollShoulder = Math.sin(spin * Math.PI) * 0.22;
+      rollDip = tuck * 0.78;
+      rollTilt = tuck * 0.46;
+      rollShoulder = tuck * 0.2;
       const hs = Math.hypot(vel.x, vel.z);
       let dx = -Math.sin(yaw);
       let dz = -Math.cos(yaw);
@@ -1109,9 +1110,9 @@ function boot(THREE) {
         dx = vel.x / hs;
         dz = vel.z / hs;
       }
-      const surge = Math.max(11, 18 - u * 6);
-      vel.x = dx * Math.max(hs * (1 - u * 0.18), surge);
-      vel.z = dz * Math.max(hs * (1 - u * 0.18), surge);
+      const surge = 12 + tuck * 5;
+      vel.x = dx * Math.max(hs, surge);
+      vel.z = dz * Math.max(hs, surge);
       if (u >= 1) {
         rolling = false;
         rollPitch = 0;
@@ -1121,11 +1122,11 @@ function boot(THREE) {
       }
     }
     if (flipping) {
-      flipT += dt;
+      flipT += animDt;
       const u = Math.min(1, flipT / FLIP_DUR);
-      const spin = u * u * (3 - 2 * u);
+      const spin = smoother(u);
       flipPitch = -spin * Math.PI * 2;
-      flipTilt = Math.sin(spin * Math.PI) * 0.28;
+      flipTilt = Math.sin(spin * Math.PI) * 0.22;
       if (u >= 1) {
         flipping = false;
         flipPitch = 0;
@@ -1290,6 +1291,11 @@ function boot(THREE) {
       target = clamp(-lateral * 0.013 - side * 0.0025, -0.34, 0.34);
     }
     roll += (target - roll) * Math.min(1, dt * 5.5);
+  }
+
+  function smoother(u) {
+    const t = clamp(u, 0, 1);
+    return t * t * t * (t * (t * 6 - 15) + 10);
   }
 
   function beginRoll() {
@@ -1537,7 +1543,8 @@ function boot(THREE) {
 
   function updateFov(dt) {
     const speed = Math.hypot(vel.x, vel.y, vel.z);
-    const target = BASE_FOV + Math.min(20, speed * 0.24);
+    const motion = rolling ? Math.sin(smoother(Math.min(1, rollT / ROLL_DUR)) * Math.PI) : flipping ? Math.sin(smoother(Math.min(1, flipT / FLIP_DUR)) * Math.PI) : 0;
+    const target = BASE_FOV + Math.min(20, speed * 0.24) - motion * 4.5;
     if (Math.abs(camera.fov - target) < 0.02) return;
     camera.fov += (target - camera.fov) * Math.min(1, dt * 6);
     camera.updateProjectionMatrix();
@@ -1980,6 +1987,7 @@ function boot(THREE) {
 
     const sidewalkMat = new THREE.MeshStandardMaterial({ map: concrete, roughness: 0.92, metalness: 0.02 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x3a4048, roughness: 0.88, metalness: 0.08 });
+    roofSurface = roofMat;
     const podiumMats = makePodiumMaterials();
 
     for (let i = 0; i < GRID; i++) {
@@ -2021,7 +2029,7 @@ function boot(THREE) {
   }
 
   function solidBox(x, z, w, d, y0, h, mat, roof) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), sidedMaterials(mat));
     mesh.position.set(x, y0 + h / 2, z);
     mesh.castShadow = h > 180;
     mesh.receiveShadow = true;
@@ -2149,7 +2157,7 @@ function boot(THREE) {
     const glass = facades[0];
     const shaft = new THREE.BoxGeometry(16, 292, 16);
     paintBoxUVs(shaft, 4.6);
-    const mesh = new THREE.Mesh(shaft, glass);
+    const mesh = new THREE.Mesh(shaft, sidedMaterials(glass));
     mesh.position.set(x, 146, z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -2215,12 +2223,17 @@ function boot(THREE) {
     roofs.push({ x, z, w: 16, d: 12, top: h, tall: false, rng: 0.2 });
   }
 
+  function sidedMaterials(side) {
+    const roof = roofSurface || side;
+    return [side, side, roof, roof, side, side];
+  }
+
   function flushFarLots() {
     const mats = [facades[0], facades[1], facades[2]];
     for (let kind = 0; kind < 3; kind++) {
       const items = farLots.filter((lot) => lot.kind === kind);
       if (!items.length) continue;
-      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mats[kind], items.length);
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), sidedMaterials(mats[kind]), items.length);
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       const dummy = new THREE.Object3D();
@@ -2284,12 +2297,6 @@ function boot(THREE) {
     } else {
       solidBox(x, z, w * 0.98, d * 0.98, podiumH, h - podiumH, mat, true);
     }
-    const cornice = new THREE.Mesh(
-      new THREE.BoxGeometry(w + 0.5, 0.7, d + 0.5),
-      new THREE.MeshStandardMaterial({ color: midrise ? 0xcbb79a : 0xd5d0c6, roughness: 0.7 })
-    );
-    cornice.position.set(x, h - 0.2, z);
-    buildingGroup.add(cornice);
     if (midrise) {
       const escape = new THREE.Mesh(
         new THREE.BoxGeometry(Math.min(2.4, w * 0.28), Math.min(h - 8, 22), 0.18),
@@ -2304,9 +2311,6 @@ function boot(THREE) {
       awning.position.set(x, 3.3, z + d / 2 + 0.55);
       buildingGroup.add(awning);
     }
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.28, d * 0.72), roofMat);
-    roof.position.set(x, h + 0.16, z);
-    buildingGroup.add(roof);
   }
 
   function fillBlock(x0, z0, x1, z1, depth, rng, landmark, roofMat, podiumMats) {
