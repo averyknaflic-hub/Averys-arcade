@@ -435,9 +435,9 @@ function boot(THREE) {
      Distances are meters. Edit PATH to reroute the race; keep points on AV.
      Buildings stay inside blocks, so streets in AV remain open.
   ---------------------------------------------------------------- */
-  const GRID = 4;
-  const BLOCK = 46;
-  const STREET = 34;
+  const GRID = 12;
+  const BLOCK = 58;
+  const STREET = 24;
   const CELL = BLOCK + STREET;
   const SIDEWALK = 0.22;
   const EYE = 1.7;
@@ -471,19 +471,20 @@ function boot(THREE) {
       ? (GRID - 1 - (GRID - 1) / 2) * CELL + BLOCK / 2 + STREET / 2
       : (i - (GRID - 1) / 2) * CELL - BLOCK / 2 - STREET / 2);
   }
-  // Avenues sit on -160, -80, 0, 80, 160 with the constants above.
+  const midAv = Math.floor(GRID / 2);
+  const CAV = [AV[midAv - 2], AV[midAv - 1], AV[midAv], AV[midAv + 1], AV[midAv + 2]];
   const PATH = [
-    [-160, 80],
-    [160, 80],
-    [160, -80],
-    [80, -80],
-    [80, -160],
-    [-80, -160],
-    [-80, 0],
-    [0, 0],
-    [0, 160],
-    [-160, 160],
-    [-160, 80]
+    [CAV[0], CAV[3]],
+    [CAV[4], CAV[3]],
+    [CAV[4], CAV[1]],
+    [CAV[3], CAV[1]],
+    [CAV[3], CAV[0]],
+    [CAV[1], CAV[0]],
+    [CAV[1], CAV[2]],
+    [CAV[2], CAV[2]],
+    [CAV[2], CAV[4]],
+    [CAV[0], CAV[4]],
+    [CAV[0], CAV[3]]
   ];
   const RING_HEIGHTS = [34, 52, 40, 61, 28, 55, 44, 64, 37, 58, 47];
 
@@ -548,16 +549,16 @@ function boot(THREE) {
   renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.setClearColor(0xd5e3f0, 1);
+  renderer.setClearColor(0xe2d3bf, 1);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0xd5e3f0, 130, 560);
-  const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.08, 2000);
+  scene.fog = new THREE.Fog(0xe2d3bf, 220, 1180);
+  const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.08, 2800);
   camera.rotation.order = "YXZ";
 
-  const hemi = new THREE.HemisphereLight(0xe7f1ff, 0xa3988c, 1.05);
+  const hemi = new THREE.HemisphereLight(0xffe6c8, 0x8d7d6c, 1.12);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff3e2, 1.25);
+  const sun = new THREE.DirectionalLight(0xffd2a0, 1.45);
   sun.position.set(110, 280, 90);
   sun.castShadow = true;
   sun.shadow.mapSize.set(touchMode ? 1024 : 2048, touchMode ? 1024 : 2048);
@@ -584,6 +585,7 @@ function boot(THREE) {
   const buildingGroup = new THREE.Group();
   const detailGroup = new THREE.Group();
   const roofs = [];
+  const farLots = [];
   scene.add(buildingGroup);
   scene.add(detailGroup);
   const course = buildCourse();
@@ -1071,9 +1073,19 @@ function boot(THREE) {
     if (rolling) {
       rollT += dt;
       const u = Math.min(1, rollT / ROLL_DUR);
-      rollPitch = u * Math.PI * 2;
+      rollPitch = -u * Math.PI * 2;
       rollDip = Math.sin(u * Math.PI) * 0.92;
       rollTilt = Math.sin(u * Math.PI) * 0.42;
+      const hs = Math.hypot(vel.x, vel.z);
+      let dx = -Math.sin(yaw);
+      let dz = -Math.cos(yaw);
+      if (hs > 1.2) {
+        dx = vel.x / hs;
+        dz = vel.z / hs;
+      }
+      const surge = Math.max(hs, 16);
+      vel.x = dx * surge;
+      vel.z = dz * surge;
       if (u >= 1) {
         rolling = false;
         rollPitch = 0;
@@ -1244,7 +1256,7 @@ function boot(THREE) {
       dx = vel.x / hs;
       dz = vel.z / hs;
     }
-    const surge = Math.max(hs, 12);
+    const surge = Math.max(hs, 16);
     vel.x = dx * surge;
     vel.z = dz * surge;
   }
@@ -1488,7 +1500,7 @@ function boot(THREE) {
     const colors = [];
     const position = geo.attributes.position;
     const top = new THREE.Color(0x1b62ad);
-    const horizon = new THREE.Color(0xd5e3f0);
+    const horizon = new THREE.Color(0xe2d3bf);
     const below = new THREE.Color(0xc3d3e4);
     const sunCol = new THREE.Color(0xffe0b0);
     const sunDir = new THREE.Vector3(110, 280, 90).normalize();
@@ -1911,7 +1923,7 @@ function boot(THREE) {
     const concrete = paintSidewalk();
     textures.push(asphalt, concrete);
     const road = new THREE.Mesh(
-      new THREE.PlaneGeometry(1800, 1800),
+      new THREE.PlaneGeometry(2800, 2800),
       new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.94, metalness: 0.02 })
     );
     road.rotation.x = -Math.PI / 2;
@@ -1937,19 +1949,22 @@ function boot(THREE) {
         pad.receiveShadow = true;
         scene.add(pad);
         const rng = mulberry32((Math.imul(i + 1, 374761393) ^ Math.imul(k + 1, 668265263)) >>> 0);
-        const inset = 2.7;
+        const inset = 0.45;
         const x0 = cx - BLOCK / 2 + inset;
         const z0 = cz - BLOCK / 2 + inset;
         const x1 = cx + BLOCK / 2 - inset;
         const z1 = cz + BLOCK / 2 - inset;
-        if (i === 1 && k === 2) addEmpireState(cx, cz);
-        else if (i === 2 && k === 2) addChrysler(cx, cz);
-        else if (i === 2 && k === 1) addOneWTC(cx, cz);
-        else if (i === 1 && k === 1) addFlatiron(cx, cz);
-        else if (i === 0 && k === 2) addParkTower(cx, cz);
-        else fillNYCBlock(x0, z0, x1, z1, rng, roofMat, podiumMats);
+        const near = Math.abs(i - GRID / 2) <= 3.2 && Math.abs(k - GRID / 2) <= 3.2;
+        if (i === 5 && k === 7) addEmpireState(cx, cz);
+        else if (i === 7 && k === 7) addChrysler(cx, cz);
+        else if (i === 7 && k === 4) addOneWTC(cx, cz);
+        else if (i === 4 && k === 5) addFlatiron(cx, cz);
+        else if (i === 6 && k === 6) addParkTower(cx, cz);
+        else if (i === 8 && k === 5) addHudsonTower(cx, cz);
+        else fillManhattanBlock(x0, z0, x1, z1, rng, roofMat, podiumMats, near);
       }
     }
+    flushFarLots();
     buildMarkings();
     buildStreetDetails();
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -1959,7 +1974,7 @@ function boot(THREE) {
   function solidBox(x, z, w, d, y0, h, mat, roof) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     mesh.position.set(x, y0 + h / 2, z);
-    mesh.castShadow = true;
+    mesh.castShadow = h > 180;
     mesh.receiveShadow = true;
     buildingGroup.add(mesh);
     colliders.push({
@@ -2031,50 +2046,88 @@ function boot(THREE) {
 
   function addEmpireState(x, z) {
     const stone = limestoneMaterial();
-    solidBox(x, z, 28, 22, 0, 38, stone, true);
-    solidBox(x, z, 22, 16, 38, 28, stone, true);
-    solidBox(x, z, 16, 12, 66, 26, stone, true);
-    solidBox(x, z, 10, 8, 92, 28, stone, true);
-    solidBox(x, z, 6, 5, 120, 16, stone, false);
-    spireAt(x, z, 136, 22, stone);
+    solidBox(x, z, 46, 36, 0, 42, stone, true);
+    solidBox(x, z, 38, 30, 42, 48, stone, true);
+    solidBox(x, z, 30, 24, 90, 52, stone, true);
+    solidBox(x, z, 22, 18, 142, 58, stone, true);
+    solidBox(x, z, 16, 13, 200, 46, stone, true);
+    solidBox(x, z, 11, 9, 246, 36, stone, false);
+    const deck = new THREE.Mesh(
+      new THREE.BoxGeometry(13.5, 1.1, 11.5),
+      new THREE.MeshStandardMaterial({ color: 0xcfc6b6, roughness: 0.55, metalness: 0.08 })
+    );
+    deck.position.set(x, 282.4, z);
+    buildingGroup.add(deck);
+    solidBox(x, z, 7.2, 6.2, 282, 28, stone, false);
+    const glow = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.7, 18, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfff1c8, emissive: 0xffd27a, emissiveIntensity: 1.4, roughness: 0.3 })
+    );
+    glow.position.set(x, 319, z);
+    buildingGroup.add(glow);
+    spireAt(x, z, 328, 36, stone);
   }
 
   function addChrysler(x, z) {
     const stone = limestoneMaterial();
     const silver = silverCrownMaterial();
-    solidBox(x, z, 24, 20, 0, 78, stone, false);
-    solidBox(x, z, 18, 15, 78, 10, silver, true);
-    solidBox(x, z, 14, 12, 88, 8, silver, true);
-    solidBox(x, z, 10, 9, 96, 7, silver, true);
-    solidBox(x, z, 6.5, 6, 103, 6, silver, false);
-    spireAt(x, z, 109, 28, silver);
+    solidBox(x, z, 40, 32, 0, 168, stone, false);
+    solidBox(x, z, 32, 26, 168, 18, silver, true);
+    solidBox(x, z, 26, 21, 186, 16, silver, true);
+    solidBox(x, z, 20, 16, 202, 14, silver, true);
+    solidBox(x, z, 14, 12, 216, 12, silver, true);
+    solidBox(x, z, 9, 8, 228, 10, silver, false);
+    spireAt(x, z, 238, 52, silver);
   }
 
   function addOneWTC(x, z) {
     const glass = facades[0];
-    solidBox(x, z, 22, 22, 0, 28, glass, false);
-    solidBox(x, z, 18, 18, 28, 36, glass, false);
-    solidBox(x, z, 14, 14, 64, 40, glass, true);
-    solidBox(x, z, 10, 10, 104, 28, glass, false);
-    spireAt(x, z, 132, 30, glass);
+    solidBox(x, z, 36, 36, 0, 36, glass, false);
+    solidBox(x, z, 32, 32, 36, 48, glass, false);
+    solidBox(x, z, 27, 27, 84, 56, glass, false);
+    solidBox(x, z, 22, 22, 140, 62, glass, true);
+    solidBox(x, z, 16, 16, 202, 58, glass, false);
+    solidBox(x, z, 11, 11, 260, 42, glass, false);
+    const mast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.7, 48, 8),
+      new THREE.MeshStandardMaterial({ color: 0xd5dde6, roughness: 0.28, metalness: 0.62 })
+    );
+    mast.position.set(x, 326, z);
+    buildingGroup.add(mast);
   }
 
   function addParkTower(x, z) {
     const glass = facades[0];
-    const shaft = new THREE.BoxGeometry(13, 148, 13);
+    const shaft = new THREE.BoxGeometry(16, 292, 16);
     paintBoxUVs(shaft, 4.6);
     const mesh = new THREE.Mesh(shaft, glass);
-    mesh.position.set(x, 74, z);
+    mesh.position.set(x, 146, z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     buildingGroup.add(mesh);
-    colliders.push({ minX: x - 6.5, maxX: x + 6.5, minZ: z - 6.5, maxZ: z + 6.5, h: 148 });
-    roofs.push({ x, z, w: 13, d: 13, top: 148, tall: true, rng: 0.4 });
+    colliders.push({ minX: x - 8, maxX: x + 8, minZ: z - 8, maxZ: z + 8, h: 292 });
+    roofs.push({ x, z, w: 16, d: 16, top: 292, tall: true, rng: 0.4 });
+  }
+
+  function addHudsonTower(x, z) {
+    const glass = new THREE.MeshStandardMaterial({
+      map: facades[0].map,
+      emissiveMap: facades[0].emissiveMap,
+      emissive: new THREE.Color(0x9eb6cc),
+      emissiveIntensity: 0.35,
+      roughness: 0.18,
+      metalness: 0.42,
+      color: 0x8aa0b4
+    });
+    solidBox(x, z, 28, 22, 0, 48, glass, false);
+    solidBox(x, z, 24, 18, 48, 168, glass, false);
+    solidBox(x, z, 18, 14, 216, 54, glass, true);
+    spireAt(x, z, 270, 18, glass);
   }
 
   function addFlatiron(x, z) {
     const stone = limestoneMaterial();
-    const h = 92;
+    const h = 128;
     const tri = [
       [x + 15, z],
       [x - 8, z - 7.2],
@@ -2113,41 +2166,97 @@ function boot(THREE) {
     roofs.push({ x, z, w: 16, d: 12, top: h, tall: false, rng: 0.2 });
   }
 
-  function fillNYCBlock(x0, z0, x1, z1, rng, roofMat, podiumMats) {
-    const w = x1 - x0;
-    const d = z1 - z0;
-    const gap = 2.6;
-    const split = Math.min(w, d) > 16 && rng() < 0.7;
-    if (!split) {
-      addNYCTower((x0 + x1) / 2, (z0 + z1) / 2, w - 1.2, d - 1.2, rng, roofMat, podiumMats);
-      return;
-    }
-    if (w >= d) {
-      const cut = x0 + (w - gap) * (0.42 + rng() * 0.16);
-      addNYCTower((x0 + cut) / 2, (z0 + z1) / 2, cut - x0 - 0.4, d - 0.8, rng, roofMat, podiumMats);
-      addNYCTower((cut + gap + x1) / 2, (z0 + z1) / 2, x1 - cut - gap - 0.4, d - 0.8, rng, roofMat, podiumMats);
-    } else {
-      const cut = z0 + (d - gap) * (0.42 + rng() * 0.16);
-      addNYCTower((x0 + x1) / 2, (z0 + cut) / 2, w - 0.8, cut - z0 - 0.4, rng, roofMat, podiumMats);
-      addNYCTower((x0 + x1) / 2, (cut + gap + z1) / 2, w - 0.8, z1 - cut - gap - 0.4, rng, roofMat, podiumMats);
+  function flushFarLots() {
+    const mats = [facades[0], facades[1], facades[2]];
+    for (let kind = 0; kind < 3; kind++) {
+      const items = farLots.filter((lot) => lot.kind === kind);
+      if (!items.length) continue;
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mats[kind], items.length);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < items.length; i++) {
+        const lot = items[i];
+        dummy.position.set(lot.x, lot.h / 2, lot.z);
+        dummy.scale.set(lot.w, lot.h, lot.d);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      buildingGroup.add(mesh);
     }
   }
 
-  function addNYCTower(x, z, w, d, rng, roofMat, podiumMats) {
-    if (w < 6 || d < 6) return;
-    const brick = rng() < 0.46;
-    const h = brick ? 42 + rng() * 28 : 96 + rng() * 52;
-    const mat = brick ? facades[1] : facades[Math.floor(rng() * facades.length)];
-    const podiumH = 5;
-    solidBox(x, z, w, d, 0, podiumH, podiumMats[Math.floor(rng() * podiumMats.length)], false);
-    if (!brick && h > 120) {
-      solidBox(x, z, w * 0.92, d * 0.92, podiumH, h - 28, mat, false);
-      solidBox(x, z, w * 0.72, d * 0.72, h - 28, 22, mat, true);
-    } else {
-      solidBox(x, z, w * 0.94, d * 0.94, podiumH, h - podiumH, mat, true);
+  function fillManhattanBlock(x0, z0, x1, z1, rng, roofMat, podiumMats, near) {
+    const w = x1 - x0;
+    const d = z1 - z0;
+    const alongX = w >= d;
+    const span = alongX ? w : d;
+    const lots = span > 40 ? 4 : span > 26 ? 3 : 2;
+    const gap = 0.28;
+    const usable = span - gap * (lots - 1);
+    let cursor = alongX ? x0 : z0;
+    const end = alongX ? x1 : z1;
+    for (let n = 0; n < lots; n++) {
+      const remain = end - cursor;
+      if (remain < 8) break;
+      const slots = lots - n;
+      const even = (remain - gap * (slots - 1)) / slots;
+      const size = n === lots - 1 ? remain : Math.min(remain - 8, Math.max(9, even * (0.82 + rng() * 0.36)));
+      if (alongX) addManhattanBuilding(cursor + size / 2, (z0 + z1) / 2, size, d, rng, roofMat, podiumMats, near);
+      else addManhattanBuilding((x0 + x1) / 2, cursor + size / 2, w, size, rng, roofMat, podiumMats, near);
+      cursor += size + gap;
     }
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.7, 0.3, d * 0.7), roofMat);
-    roof.position.set(x, h + 0.2, z);
+  }
+
+  function addManhattanBuilding(x, z, w, d, rng, roofMat, podiumMats, near) {
+    if (w < 7 || d < 7) return;
+    const roll = rng();
+    const midrise = roll < 0.42;
+    const deco = !midrise && roll < 0.62;
+    let h = midrise ? 28 + rng() * 46 : deco ? 140 + rng() * 70 : 150 + rng() * 120;
+    if (!near) h *= 0.92;
+    h = Math.min(300, Math.max(26, h));
+    const mat = midrise
+      ? (rng() < 0.55 ? facades[1] : facades[3])
+      : deco ? facades[2] : facades[0];
+    if (!near) {
+      colliders.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, h });
+      if (h > 70) roofs.push({ x, z, w, d, top: h, tall: h > 110, rng: rng() });
+      farLots.push({ x, z, w, d, h, kind: midrise ? 1 : deco ? 2 : 0 });
+      return;
+    }
+    const podiumH = midrise ? 4.2 : 6.5;
+    solidBox(x, z, w, d, 0, podiumH, podiumMats[Math.floor(rng() * podiumMats.length)], false);
+    if (!midrise && h > 170) {
+      solidBox(x, z, w * 0.96, d * 0.96, podiumH, h - 36, mat, false);
+      solidBox(x, z, w * 0.74, d * 0.74, h - 36, 28, mat, true);
+    } else {
+      solidBox(x, z, w * 0.98, d * 0.98, podiumH, h - podiumH, mat, true);
+    }
+    const cornice = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.5, 0.7, d + 0.5),
+      new THREE.MeshStandardMaterial({ color: midrise ? 0xcbb79a : 0xd5d0c6, roughness: 0.7 })
+    );
+    cornice.position.set(x, h - 0.2, z);
+    buildingGroup.add(cornice);
+    if (midrise) {
+      const escape = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.min(2.4, w * 0.28), Math.min(h - 8, 22), 0.18),
+        new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.55, metalness: 0.35 })
+      );
+      escape.position.set(x, 8 + Math.min(h - 10, 18) / 2, z + d / 2 + 0.12);
+      buildingGroup.add(escape);
+      const awning = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.min(w * 0.7, 8), 0.18, 1.3),
+        new THREE.MeshStandardMaterial({ color: rng() > 0.5 ? 0x1f6b45 : 0x8d2430, roughness: 0.7 })
+      );
+      awning.position.set(x, 3.3, z + d / 2 + 0.55);
+      buildingGroup.add(awning);
+    }
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.28, d * 0.72), roofMat);
+    roof.position.set(x, h + 0.16, z);
     buildingGroup.add(roof);
   }
 
@@ -2250,7 +2359,7 @@ function boot(THREE) {
       }
       hvac.push([roof.x - roof.w * 0.18, roof.top + 0.45, roof.z - roof.d * 0.12, 1.6, 0.9, 1.1]);
       if (roof.w > 14) hvac.push([roof.x + roof.w * 0.2, roof.top + 0.28, roof.z + roof.d * 0.16, 1.1, 0.55, 0.8]);
-      if (roof.tall && roof.rng > 0.45) tanks.push([roof.x, roof.top + 1.5, roof.z + roof.d * 0.08]);
+      if (roof.top > 24 && roof.top < 160 && roof.rng > 0.28) tanks.push([roof.x, roof.top + 1.5, roof.z + roof.d * 0.08]);
       if (roof.tall && roof.rng > 0.28) antennas.push([roof.x - roof.w * 0.22, roof.top, roof.z - roof.d * 0.2]);
     }
     parapets.count = pi;
@@ -2265,7 +2374,7 @@ function boot(THREE) {
     tankGeo.translate(0, 0.85, 0);
     const hat = new THREE.ConeGeometry(0.86, 0.45, 8);
     hat.translate(0, 1.9, 0);
-    addInstances(mergeParts([tankGeo, hat]), new THREE.MeshStandardMaterial({ color: 0xc2beb4, roughness: 0.55, metalness: 0.18 }), tanks.map((p) => ({
+    addInstances(mergeParts([tankGeo, hat]), new THREE.MeshStandardMaterial({ color: 0x8a5a34, roughness: 0.78, metalness: 0.04 }), tanks.map((p) => ({
       x: p[0], y: p[1], z: p[2], sx: 1.15, sy: 1.15, sz: 1.15
     })));
 
@@ -2320,7 +2429,7 @@ function boot(THREE) {
     arm.translate(0.55, 6.35, 0);
     const head = new THREE.BoxGeometry(0.42, 0.1, 0.18);
     head.translate(1.05, 6.24, 0);
-    addInstances(mergeParts([pole, arm]), new THREE.MeshStandardMaterial({ color: 0x2e333a, roughness: 0.45, metalness: 0.28 }), lampPts);
+    addInstances(mergeParts([pole, arm]), new THREE.MeshStandardMaterial({ color: 0x1c2a24, roughness: 0.48, metalness: 0.32 }), lampPts);
     addInstances(head, new THREE.MeshBasicMaterial({ color: 0xffe3b0 }), lampPts);
 
     const planter = new THREE.BoxGeometry(0.95, 0.42, 0.95);
@@ -2369,6 +2478,26 @@ function boot(THREE) {
     green.translate(0.78, 3.69, 0);
     paintColor(green, 0x3ddc6e);
     addInstances(mergeParts([sigPole, sigArm, red, yellow, green]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.2 }), signals);
+
+    const taxis = [];
+    const taxi0 = AV[0];
+    const taxi1 = AV[AV.length - 1];
+    for (let a = 1; a < AV.length - 1; a++) {
+      const gaps = streetGaps(taxi0, taxi1, AV, STREET / 2);
+      for (let g = 0; g < gaps.length; g++) {
+        for (let t = gaps[g][0] + 10; t < gaps[g][1] - 8; t += 28) {
+          taxis.push({ x: t, z: AV[a] - 3.4, rot: Math.PI / 2, y: 0.55 });
+          if ((t | 0) % 56 < 28) taxis.push({ x: AV[a] + 3.4, z: t, rot: 0, y: 0.55 });
+        }
+      }
+    }
+    const cab = new THREE.BoxGeometry(1.7, 0.7, 3.6);
+    cab.translate(0, 0.15, 0);
+    paintColor(cab, 0xf0c400);
+    const cabin = new THREE.BoxGeometry(1.5, 0.55, 1.7);
+    cabin.translate(0, 0.72, -0.15);
+    paintColor(cabin, 0x1a1d22);
+    addInstances(mergeParts([cab, cabin]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.18 }), taxis);
   }
 
   function addInstances(geo, material, items) {
@@ -2508,12 +2637,14 @@ function boot(THREE) {
         const b0 = gaps[g][1];
         pushBox(yellowP, yellowN, (a0 + b0) / 2, 0.055, z - 0.28, b0 - a0, 0.04, 0.18);
         pushBox(yellowP, yellowN, (a0 + b0) / 2, 0.055, z + 0.28, b0 - a0, 0.04, 0.18);
-        pushBox(whiteP, whiteN, (a0 + b0) / 2, 0.05, z - 15.4, b0 - a0, 0.035, 0.16);
-        pushBox(whiteP, whiteN, (a0 + b0) / 2, 0.05, z + 15.4, b0 - a0, 0.035, 0.16);
+        const edge = STREET * 0.42;
+        const lane = STREET * 0.2;
+        pushBox(whiteP, whiteN, (a0 + b0) / 2, 0.05, z - edge, b0 - a0, 0.035, 0.16);
+        pushBox(whiteP, whiteN, (a0 + b0) / 2, 0.05, z + edge, b0 - a0, 0.035, 0.16);
         let x = a0 + 2;
         while (x + 4 < b0) {
-          pushBox(whiteP, whiteN, x + 2, 0.052, z - 8.4, 4, 0.03, 0.16);
-          pushBox(whiteP, whiteN, x + 2, 0.052, z + 8.4, 4, 0.03, 0.16);
+          pushBox(whiteP, whiteN, x + 2, 0.052, z - lane, 4, 0.03, 0.16);
+          pushBox(whiteP, whiteN, x + 2, 0.052, z + lane, 4, 0.03, 0.16);
           x += 9.5;
         }
       }
@@ -2523,12 +2654,14 @@ function boot(THREE) {
         const along = AV[a];
         pushBox(yellowP, yellowN, along - 0.28, 0.055, (a0 + b0) / 2, 0.18, 0.04, b0 - a0);
         pushBox(yellowP, yellowN, along + 0.28, 0.055, (a0 + b0) / 2, 0.18, 0.04, b0 - a0);
-        pushBox(whiteP, whiteN, along - 15.4, 0.05, (a0 + b0) / 2, 0.16, 0.035, b0 - a0);
-        pushBox(whiteP, whiteN, along + 15.4, 0.05, (a0 + b0) / 2, 0.16, 0.035, b0 - a0);
+        const edgeZ = STREET * 0.42;
+        const laneZ = STREET * 0.2;
+        pushBox(whiteP, whiteN, along - edgeZ, 0.05, (a0 + b0) / 2, 0.16, 0.035, b0 - a0);
+        pushBox(whiteP, whiteN, along + edgeZ, 0.05, (a0 + b0) / 2, 0.16, 0.035, b0 - a0);
         let zc = a0 + 2;
         while (zc + 4 < b0) {
-          pushBox(whiteP, whiteN, along - 8.4, 0.052, zc + 2, 0.16, 0.03, 4);
-          pushBox(whiteP, whiteN, along + 8.4, 0.052, zc + 2, 0.16, 0.03, 4);
+          pushBox(whiteP, whiteN, along - laneZ, 0.052, zc + 2, 0.16, 0.03, 4);
+          pushBox(whiteP, whiteN, along + laneZ, 0.052, zc + 2, 0.16, 0.03, 4);
           zc += 9.5;
         }
       }
@@ -2628,11 +2761,13 @@ function boot(THREE) {
       x: g.x, y: 38, z: g.z, dx: g.dx, dz: g.dz, radius: 10, kind: "gate"
     };
     const ringPoints = [];
-    for (let d = GATE_DIST + RING_SPACING; d < total - 70; d += RING_SPACING) {
+    const ringStart = GATE_DIST + 90;
+    const ringEnd = total - 90;
+    for (let idx = 0; idx < 11; idx++) {
+      const d = ringStart + (ringEnd - ringStart) * (idx / 10);
       const p = sample(d);
-      const idx = ringPoints.length;
-      const y = RING_HEIGHTS[idx % RING_HEIGHTS.length];
-      ringPoints.push({ x: p.x, y, z: p.z, dx: p.dx, dz: p.dz, radius: 8.4, kind: "ring" });
+      const y = RING_HEIGHTS[idx];
+      ringPoints.push({ x: p.x, y, z: p.z, dx: p.dx, dz: p.dz, radius: 7.2, kind: "ring" });
     }
     return {
       spawn: { x: spawn.x, z: spawn.z, y: 46, yaw: Math.atan2(-spawn.dx, -spawn.dz), pitch: -0.2 },
@@ -2644,8 +2779,8 @@ function boot(THREE) {
 
   function placeLaunch() {
     const ledgeH = 46.2;
-    const x = gate.x - 8;
-    const z = gate.z - 15.5;
+    const x = gate.x - gate.dx * 18;
+    const z = gate.z - gate.dz * 18;
     const ledge = new THREE.Mesh(
       new THREE.BoxGeometry(7.2, 1.2, 4.4),
       new THREE.MeshStandardMaterial({ color: 0x8d8982, roughness: 0.82, metalness: 0.06 })
