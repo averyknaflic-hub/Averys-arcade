@@ -317,7 +317,7 @@
     <div id="speed">0<span>KM/H</span></div>
   </div>
 </div>
-<p id="hint">Hold left click or E to swing · Space releases with a boost</p>
+<p id="hint">Hold left click to swing · E flips · Space releases with a boost</p>
 <div id="menu" class="overlay">
   <div class="panel">
     <h1>SPIDER RACER</h1>
@@ -435,7 +435,7 @@ function boot(THREE) {
      Distances are meters. Edit PATH to reroute the race; keep points on AV.
      Buildings stay inside blocks, so streets in AV remain open.
   ---------------------------------------------------------------- */
-  const GRID = 12;
+  const GRID = 18;
   const BLOCK = 58;
   const STREET = 24;
   const CELL = BLOCK + STREET;
@@ -460,8 +460,8 @@ function boot(THREE) {
   const SPACE_BOOST = 15;
   const MAX_SPEED = 96;
   const BASE_FOV = 73;
-  const LOOK_MOUSE = 0.0017;
-  const LOOK_TOUCH = 0.0048;
+  const LOOK_MOUSE = 0.00255;
+  const LOOK_TOUCH = 0.0068;
   const RING_SPACING = 120;
   const GATE_DIST = 28;
 
@@ -523,7 +523,7 @@ function boot(THREE) {
     hintEl.textContent = "Hold WEB to swing · JUMP releases with a boost";
     againHint.textContent = "Or tap Restart";
   } else {
-    controlsEl.innerHTML = "<li><b>Mouse</b> — look</li><li><b>WASD</b> — move and steer</li><li><b>Hold left click or E</b> — web swing</li><li><b>Space</b> — jump, or release with a boost</li><li><b>R</b> — restart</li>";
+    controlsEl.innerHTML = "<li><b>Mouse</b> — look</li><li><b>WASD</b> — move and steer</li><li><b>Hold left click</b> — web swing</li><li><b>E</b> — flip in the air</li><li><b>Space</b> — jump, or release with a boost</li><li><b>R</b> — restart</li>";
   }
 
   let renderer;
@@ -552,8 +552,8 @@ function boot(THREE) {
   renderer.setClearColor(0xe2d3bf, 1);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0xe2d3bf, 220, 1180);
-  const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.08, 2800);
+  scene.fog = new THREE.Fog(0xe2d3bf, 320, 2100);
+  const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.08, 5200);
   camera.rotation.order = "YXZ";
 
   const hemi = new THREE.HemisphereLight(0xffe6c8, 0x8d7d6c, 1.12);
@@ -623,7 +623,14 @@ function boot(THREE) {
   let rollPitch = 0;
   let rollDip = 0;
   let rollTilt = 0;
-  const ROLL_DUR = 0.52;
+  let rollShoulder = 0;
+  const ROLL_DUR = 0.62;
+  let flipping = false;
+  let flipT = 0;
+  let flipPitch = 0;
+  let flipTilt = 0;
+  let flipEdge = false;
+  const FLIP_DUR = 0.5;
   let coyote = COYOTE;
   let jumpBuffer = 0;
   let swinging = false;
@@ -747,12 +754,18 @@ function boot(THREE) {
     rollPitch = 0;
     rollDip = 0;
     rollTilt = 0;
+    rollShoulder = 0;
+    flipping = false;
+    flipT = 0;
+    flipPitch = 0;
+    flipTilt = 0;
+    flipEdge = false;
     airTime = 0;
     fallSpeed = 0;
     ropeLen = 0;
     swingAge = 0;
     webGrow = 1;
-    const held = webMouse || keys.has("KeyE") || webTouch || forceWeb;
+    const held = webMouse || webTouch || forceWeb;
     webLatched = held;
     aimHit = null;
     stage = 0;
@@ -777,6 +790,7 @@ function boot(THREE) {
     if (e.repeat) return;
     if (e.code === "KeyR") restart();
     if (e.code === "Space" && sessionStarted && !finished && !isPaused()) spaceEdge = true;
+    if (e.code === "KeyE" && sessionStarted && !finished && !isPaused()) flipEdge = true;
   }
 
   function onKeyUp(e) {
@@ -970,7 +984,15 @@ function boot(THREE) {
     _wish.set(_flat.x * forward + _right.x * strafe, 0, _flat.z * forward + _right.z * strafe);
 
     if (can) {
-      const held = webMouse || keys.has("KeyE") || webTouch || forceWeb;
+      const held = webMouse || webTouch || forceWeb;
+      if (flipEdge) {
+        flipEdge = false;
+        const airborne = !grounded || pos.y > groundHeight(pos.x, pos.z) + EYE + 0.2;
+        if (airborne && !flipping) {
+          flipping = true;
+          flipT = 0;
+        }
+      }
       if (spaceEdge) {
         spaceEdge = false;
         if (rolling) {
@@ -1038,7 +1060,7 @@ function boot(THREE) {
 
     if (swinging) {
       swingAge += dt;
-      const damp = Math.exp(-0.02 * dt);
+      const damp = Math.exp(-0.045 * dt);
       vel.x *= damp;
       vel.y *= damp;
       vel.z *= damp;
@@ -1073,9 +1095,13 @@ function boot(THREE) {
     if (rolling) {
       rollT += dt;
       const u = Math.min(1, rollT / ROLL_DUR);
-      rollPitch = -u * Math.PI * 2;
-      rollDip = Math.sin(u * Math.PI) * 0.92;
-      rollTilt = Math.sin(u * Math.PI) * 0.42;
+      const spin = u * u * (3 - 2 * u);
+      rollPitch = -spin * Math.PI * 2;
+      const crouch = u < 0.16 ? u / 0.16 : 1;
+      const recover = u > 0.72 ? (1 - u) / 0.28 : 1;
+      rollDip = crouch * recover * (0.42 + Math.sin(Math.min(1, u / 0.55) * Math.PI) * 0.58);
+      rollTilt = Math.sin(spin * Math.PI) * 0.5;
+      rollShoulder = Math.sin(spin * Math.PI) * 0.22;
       const hs = Math.hypot(vel.x, vel.z);
       let dx = -Math.sin(yaw);
       let dz = -Math.cos(yaw);
@@ -1083,14 +1109,27 @@ function boot(THREE) {
         dx = vel.x / hs;
         dz = vel.z / hs;
       }
-      const surge = Math.max(hs, 16);
-      vel.x = dx * surge;
-      vel.z = dz * surge;
+      const surge = Math.max(11, 18 - u * 6);
+      vel.x = dx * Math.max(hs * (1 - u * 0.18), surge);
+      vel.z = dz * Math.max(hs * (1 - u * 0.18), surge);
       if (u >= 1) {
         rolling = false;
         rollPitch = 0;
         rollDip = 0;
         rollTilt = 0;
+        rollShoulder = 0;
+      }
+    }
+    if (flipping) {
+      flipT += dt;
+      const u = Math.min(1, flipT / FLIP_DUR);
+      const spin = u * u * (3 - 2 * u);
+      flipPitch = -spin * Math.PI * 2;
+      flipTilt = Math.sin(spin * Math.PI) * 0.28;
+      if (u >= 1) {
+        flipping = false;
+        flipPitch = 0;
+        flipTilt = 0;
       }
     }
 
@@ -1205,22 +1244,29 @@ function boot(THREE) {
     const oy = dy / dist;
     const oz = dz / dist;
     const radial = vel.x * ox + vel.y * oy + vel.z * oz;
-    if (dist > ropeLen) {
-      pos.set(anchor.x + ox * ropeLen, anchor.y + oy * ropeLen, anchor.z + oz * ropeLen);
-      if (radial > 0) {
-        vel.x -= ox * radial;
-        vel.y -= oy * radial;
-        vel.z -= oz * radial;
+    const stretch = dist - ropeLen;
+    if (stretch > 0) {
+      const ramp = Math.min(1, 0.25 + swingAge / 0.18);
+      const tension = (stretch * 46 + Math.max(0, radial) * 7.5) * ramp;
+      vel.x -= ox * tension * 0.016;
+      vel.y -= oy * tension * 0.016;
+      vel.z -= oz * tension * 0.016;
+      const pull = Math.min(stretch, stretch * 0.42 + 0.02);
+      pos.x -= ox * pull;
+      pos.y -= oy * pull;
+      pos.z -= oz * pull;
+      const radialNow = vel.x * ox + vel.y * oy + vel.z * oz;
+      if (radialNow > 0) {
+        vel.x -= ox * radialNow * 0.82;
+        vel.y -= oy * radialNow * 0.82;
+        vel.z -= oz * radialNow * 0.82;
       }
-    } else if (radial > 0 && dist > ropeLen - 0.4) {
-      vel.x -= ox * radial;
-      vel.y -= oy * radial;
-      vel.z -= oz * radial;
     }
-    if ((swingAge < 0.38 || anchor.y - pos.y > 16) && ropeLen > MIN_ROPE + 0.5) {
+    if ((swingAge < 0.42 || anchor.y - pos.y > 16) && ropeLen > MIN_ROPE + 0.5) {
       const inwardNow = -(vel.x * ox + vel.y * oy + vel.z * oz);
-      if (inwardNow < MIN_INWARD) {
-        const add = MIN_INWARD - inwardNow;
+      const want = swingAge < 0.42 ? MIN_INWARD : 8;
+      if (inwardNow < want) {
+        const add = (want - inwardNow) * Math.min(1, 0.35 + swingAge / 0.2);
         vel.x -= ox * add;
         vel.y -= oy * add;
         vel.z -= oz * add;
@@ -1383,10 +1429,12 @@ function boot(THREE) {
   function applyLook() {
     camera.position.copy(pos);
     camera.position.y = pos.y - rollDip;
+    camera.position.x += Math.cos(yaw) * rollShoulder;
+    camera.position.z += -Math.sin(yaw) * rollShoulder;
     camera.rotation.order = "YXZ";
-    camera.rotation.x = pitch + rollPitch;
+    camera.rotation.x = pitch + rollPitch + flipPitch;
     camera.rotation.y = yaw;
-    camera.rotation.z = roll + rollTilt;
+    camera.rotation.z = roll + rollTilt + flipTilt;
     camera.updateMatrixWorld();
   }
 
@@ -1496,7 +1544,7 @@ function boot(THREE) {
   }
 
   function addSky() {
-    const geo = new THREE.SphereGeometry(900, 28, 18);
+    const geo = new THREE.SphereGeometry(2400, 28, 18);
     const colors = [];
     const position = geo.attributes.position;
     const top = new THREE.Color(0x1b62ad);
@@ -1545,7 +1593,7 @@ function boot(THREE) {
       depthWrite: false,
       fog: false
     }));
-    sprite.position.set(110, 280, 90).normalize().multiplyScalar(780);
+    sprite.position.set(110, 280, 90).normalize().multiplyScalar(2000);
     sprite.scale.set(150, 150, 1);
     scene.add(sprite);
   }
@@ -1923,7 +1971,7 @@ function boot(THREE) {
     const concrete = paintSidewalk();
     textures.push(asphalt, concrete);
     const road = new THREE.Mesh(
-      new THREE.PlaneGeometry(2800, 2800),
+      new THREE.PlaneGeometry(4200, 4200),
       new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.94, metalness: 0.02 })
     );
     road.rotation.x = -Math.PI / 2;
@@ -1955,12 +2003,13 @@ function boot(THREE) {
         const x1 = cx + BLOCK / 2 - inset;
         const z1 = cz + BLOCK / 2 - inset;
         const near = Math.abs(i - GRID / 2) <= 3.2 && Math.abs(k - GRID / 2) <= 3.2;
-        if (i === 5 && k === 7) addEmpireState(cx, cz);
-        else if (i === 7 && k === 7) addChrysler(cx, cz);
-        else if (i === 7 && k === 4) addOneWTC(cx, cz);
-        else if (i === 4 && k === 5) addFlatiron(cx, cz);
-        else if (i === 6 && k === 6) addParkTower(cx, cz);
-        else if (i === 8 && k === 5) addHudsonTower(cx, cz);
+        const mid = Math.floor(GRID / 2);
+        if (i === mid - 1 && k === mid + 1) addEmpireState(cx, cz);
+        else if (i === mid + 1 && k === mid + 1) addChrysler(cx, cz);
+        else if (i === mid + 1 && k === mid - 2) addOneWTC(cx, cz);
+        else if (i === mid - 2 && k === mid - 1) addFlatiron(cx, cz);
+        else if (i === mid && k === mid) addParkTower(cx, cz);
+        else if (i === mid + 2 && k === mid - 1) addHudsonTower(cx, cz);
         else fillManhattanBlock(x0, z0, x1, z1, rng, roofMat, podiumMats, near);
       }
     }
@@ -2464,18 +2513,18 @@ function boot(THREE) {
         }
       }
     }
-    const sigPole = new THREE.CylinderGeometry(0.06, 0.07, 4.2, 5);
-    sigPole.translate(0, 2.1, 0);
+    const sigPole = new THREE.CylinderGeometry(0.06, 0.07, 5.4, 5);
+    sigPole.translate(0, 2.7, 0);
     const sigArm = new THREE.BoxGeometry(0.9, 0.06, 0.06);
-    sigArm.translate(0.4, 4.15, 0);
-    const red = new THREE.BoxGeometry(0.16, 0.16, 0.1);
-    red.translate(0.78, 4.15, 0);
+    sigArm.translate(0.4, 5.25, 0);
+    const red = new THREE.BoxGeometry(0.18, 0.18, 0.12);
+    red.translate(0.78, 5.25, 0);
     paintColor(red, 0xff3b3b);
-    const yellow = new THREE.BoxGeometry(0.16, 0.16, 0.1);
-    yellow.translate(0.78, 3.92, 0);
+    const yellow = new THREE.BoxGeometry(0.18, 0.18, 0.12);
+    yellow.translate(0.78, 4.98, 0);
     paintColor(yellow, 0xffc44d);
-    const green = new THREE.BoxGeometry(0.16, 0.16, 0.1);
-    green.translate(0.78, 3.69, 0);
+    const green = new THREE.BoxGeometry(0.18, 0.18, 0.12);
+    green.translate(0.78, 4.71, 0);
     paintColor(green, 0x3ddc6e);
     addInstances(mergeParts([sigPole, sigArm, red, yellow, green]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.2 }), signals);
 
@@ -2486,18 +2535,42 @@ function boot(THREE) {
       const gaps = streetGaps(taxi0, taxi1, AV, STREET / 2);
       for (let g = 0; g < gaps.length; g++) {
         for (let t = gaps[g][0] + 10; t < gaps[g][1] - 8; t += 28) {
-          taxis.push({ x: t, z: AV[a] - 3.4, rot: Math.PI / 2, y: 0.55 });
-          if ((t | 0) % 56 < 28) taxis.push({ x: AV[a] + 3.4, z: t, rot: 0, y: 0.55 });
+          taxis.push({ x: t, z: AV[a] - 4.2, rot: Math.PI / 2, y: 0 });
+          if ((t | 0) % 56 < 28) taxis.push({ x: AV[a] + 4.2, z: t, rot: 0, y: 0 });
         }
       }
     }
-    const cab = new THREE.BoxGeometry(1.7, 0.7, 3.6);
-    cab.translate(0, 0.15, 0);
+    const cab = new THREE.BoxGeometry(1.9, 0.72, 4.7);
+    cab.translate(0, 0.62, 0);
     paintColor(cab, 0xf0c400);
-    const cabin = new THREE.BoxGeometry(1.5, 0.55, 1.7);
-    cabin.translate(0, 0.72, -0.15);
-    paintColor(cabin, 0x1a1d22);
-    addInstances(mergeParts([cab, cabin]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.18 }), taxis);
+    const cabin = new THREE.BoxGeometry(1.72, 0.62, 2.15);
+    cabin.translate(0, 1.22, -0.18);
+    paintColor(cabin, 0x1c242c);
+    const lamp = new THREE.BoxGeometry(0.42, 0.16, 0.28);
+    lamp.translate(0, 1.52, -0.1);
+    paintColor(lamp, 0xfff4c8);
+    const wheelGeo = [];
+    const wheelSpots = [[-0.82, 1.45], [0.82, 1.45], [-0.82, -1.45], [0.82, -1.45]];
+    for (let w = 0; w < wheelSpots.length; w++) {
+      const wheel = new THREE.CylinderGeometry(0.34, 0.34, 0.28, 8);
+      wheel.rotateZ(Math.PI / 2);
+      wheel.translate(wheelSpots[w][0], 0.34, wheelSpots[w][1]);
+      paintColor(wheel, 0x1a1c1f);
+      wheelGeo.push(wheel);
+    }
+    const headL = new THREE.BoxGeometry(0.28, 0.16, 0.08);
+    headL.translate(-0.58, 0.62, 2.36);
+    paintColor(headL, 0xfff6d2);
+    const headR = new THREE.BoxGeometry(0.28, 0.16, 0.08);
+    headR.translate(0.58, 0.62, 2.36);
+    paintColor(headR, 0xfff6d2);
+    const tailL = new THREE.BoxGeometry(0.26, 0.14, 0.08);
+    tailL.translate(-0.58, 0.64, -2.36);
+    paintColor(tailL, 0xc42828);
+    const tailR = new THREE.BoxGeometry(0.26, 0.14, 0.08);
+    tailR.translate(0.58, 0.64, -2.36);
+    paintColor(tailR, 0xc42828);
+    addInstances(mergeParts([cab, cabin, lamp, headL, headR, tailL, tailR].concat(wheelGeo)), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.18 }), taxis);
   }
 
   function addInstances(geo, material, items) {
@@ -2935,6 +3008,10 @@ function boot(THREE) {
       },
       holdWeb(on) { forceWeb = on; },
       pressJump() { spaceEdge = true; },
+      pressFlip() { flipEdge = true; },
+      lookScale() { return { mouse: LOOK_MOUSE, touch: LOOK_TOUCH }; },
+      taxiSize() { return { length: 4.7, width: 1.9, height: 1.6 }; },
+      city() { return { grid: GRID, blocks: GRID * GRID, fogFar: scene.fog.far, cameraFar: camera.far }; },
       colliders() {
         return colliders.map((c) => ({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, h: c.h }));
       },
@@ -2963,7 +3040,7 @@ function boot(THREE) {
           x: pos.x, y: pos.y, z: pos.z,
           vx: vel.x, vy: vel.y, vz: vel.z,
           speed: Math.hypot(vel.x, vel.y, vel.z),
-          yaw, pitch, swinging, grounded, rolling, rollT, rollPitch, rollDip,
+          yaw, pitch, swinging, grounded, rolling, rollT, rollPitch, rollDip, flipping, flipT, flipPitch,
           camY: camera.position.y, camPitch: camera.rotation.x,
           stage, raceTime, clockRunning, finished, sessionStarted,
           webVisible: web.visible,
