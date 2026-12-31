@@ -702,6 +702,8 @@ function boot(THREE) {
   const hero = buildHero();
   hero.visible = false;
   scene.add(hero);
+  const heroAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  for (let i = 0; i < textures.length; i++) textures[i].anisotropy = heroAniso;
   const storySolidMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.42, metalness: 0.22 });
   const storyGlowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
   const story = buildStoryWorld();
@@ -1821,24 +1823,33 @@ function boot(THREE) {
       const wz = story.warehouse.position.z;
       if (oy < 18 && ox > wx - 22 && ox < wx + 22 && oz > wz - 18 && oz < wz + 18) return true;
     }
-    if (oy < 2.15) {
+    if (oy < 2.35) {
       for (let i = 0; i < streetTaxis.length; i++) {
-        const t = streetTaxis[i];
-        if (Math.abs(ox - t.x) < 2.55 && Math.abs(oz - t.z) < 2.95) return true;
+        if (taxiHits(ox, oy, oz, streetTaxis[i], 1.28, 2.72)) return true;
       }
     }
     return false;
   }
 
+  function taxiHits(x, y, z, taxi, padX, padZ) {
+    const dx = x - taxi.x;
+    const dz = z - taxi.z;
+    const c = Math.cos(taxi.rot || 0);
+    const s = Math.sin(taxi.rot || 0);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    return y < 2.35 && Math.abs(lx) < padX && Math.abs(lz) < padZ;
+  }
+
   function taxiOnSegment(ax, ay, az, bx, by, bz) {
     for (let i = 0; i < streetTaxis.length; i++) {
       const taxi = streetTaxis[i];
-      for (let s = 1; s <= 14; s++) {
-        const t = s / 15;
+      for (let s = 1; s <= 16; s++) {
+        const t = s / 17;
         const x = ax + (bx - ax) * t;
         const y = ay + (by - ay) * t;
         const z = az + (bz - az) * t;
-        if (y < 1.85 && Math.abs(x - taxi.x) < 2.35 && Math.abs(z - taxi.z) < 2.75) return true;
+        if (taxiHits(x, y, z, taxi, 1.22, 2.62)) return true;
       }
     }
     return false;
@@ -1948,10 +1959,35 @@ function boot(THREE) {
         }
       }
       if (!placed) {
-        camY += zipping || flipping ? 0.22 : 0.28;
-        dist = Math.max(minTrial, zipping || flipping ? 2.15 : 2.2);
+        let pull = Math.max(0.62, minTrial);
+        sideOff = 0.42;
+        camY += zipping || flipping ? 0.18 : 0.22;
+        for (let step = 0; step < 16; step++) {
+          const ox = pos.x + backX * pull + sideX * sideOff;
+          const oz = pos.z + backZ * pull + sideZ * sideOff;
+          if (!cameraBlocked(ox, camY, oz) && cameraSees(ox, camY, oz, pos.x, pos.y + 0.12, pos.z)) {
+            dist = pull;
+            placed = true;
+            break;
+          }
+          pull = Math.max(0.58, pull - 0.12);
+          if (pull <= 0.62) camY += 0.08;
+        }
+        if (!placed) {
+          dist = 0.72;
+          sideOff = 0;
+          camY = pos.y + 0.42;
+        }
       }
-      camera.position.set(pos.x + backX * dist + sideX * sideOff, camY, pos.z + backZ * dist + sideZ * sideOff);
+      let camX = pos.x + backX * dist + sideX * sideOff;
+      let camZ = pos.z + backZ * dist + sideZ * sideOff;
+      for (let guard = 0; guard < 10 && (cameraBlocked(camX, camY, camZ) || taxiOnSegment(camX, camY, camZ, pos.x, pos.y, pos.z)); guard++) {
+        dist = Math.max(0.55, dist - 0.14);
+        camY += 0.05;
+        camX = pos.x + backX * dist + sideX * sideOff * 0.35;
+        camZ = pos.z + backZ * dist + sideZ * sideOff * 0.35;
+      }
+      camera.position.set(camX, camY, camZ);
       camera.up.set(0, 1, 0);
       if (climbing) {
         const nx = climbWall ? climbWall.nx : backX;
@@ -4529,6 +4565,11 @@ function boot(THREE) {
         if ((iu + t) % 192 === 0) taxis.push({ x: u * axes.sx + t * axes.ax + 10 * axes.sx, z: u * axes.sz + t * axes.az + 10 * axes.sz, rot: Math.atan2(axes.ax, axes.az), y: 0, sx: 1.08, sy: 1.08, sz: 1.08 });
       }
     }
+    const spawnX = gate.x - gate.dx * 18;
+    const spawnZ = gate.z - gate.dz * 18;
+    for (let i = taxis.length - 1; i >= 0; i--) {
+      if (Math.hypot(taxis[i].x - spawnX, taxis[i].z - spawnZ) < 16) taxis.splice(i, 1);
+    }
     const pole = new THREE.CylinderGeometry(0.07, 0.09, 6.4, 6);
     pole.translate(0, 3.2, 0);
     const arm = new THREE.BoxGeometry(1.15, 0.07, 0.07);
@@ -4540,148 +4581,239 @@ function boot(THREE) {
     paintColor(head, 0xffe3b0);
     addInstances(mergeParts([pole, arm, head]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.46, metalness: 0.28 }), lampPts);
 
-    const cab = new THREE.BoxGeometry(1.78, 0.38, 4.62);
-    cab.translate(0, 0.54, 0);
+    function roundedPanel(w, h, d, radius, segs) {
+      const geo = new THREE.BoxGeometry(w, h, d, segs, Math.max(2, segs - 1), segs);
+      const pos = geo.attributes.position;
+      const hw = Math.max(0.01, w * 0.5 - radius);
+      const hh = Math.max(0.01, h * 0.5 - radius);
+      const hd = Math.max(0.01, d * 0.5 - radius);
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const cx = Math.max(-hw, Math.min(hw, x));
+        const cy = Math.max(-hh, Math.min(hh, y));
+        const cz = Math.max(-hd, Math.min(hd, z));
+        const dx = x - cx;
+        const dy = y - cy;
+        const dz = z - cz;
+        const len = Math.hypot(dx, dy, dz);
+        if (len > 0.0001) pos.setXYZ(i, cx + dx / len * radius, cy + dy / len * radius, cz + dz / len * radius);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+    function wheelArch(sign, z) {
+      const geo = new THREE.TorusGeometry(0.42, 0.035, 5, 12, Math.PI);
+      geo.rotateY(sign * Math.PI / 2);
+      geo.translate(sign * 0.91, 0.37, z);
+      return geo;
+    }
+    function loftTaxiBody() {
+      const sections = [
+        { z: 2.32, hw: 0.58, y0: 0.32, y1: 0.56 },
+        { z: 2.02, hw: 0.82, y0: 0.28, y1: 0.70 },
+        { z: 1.62, hw: 0.90, y0: 0.26, y1: 0.82 },
+        { z: 1.18, hw: 0.88, y0: 0.28, y1: 0.88 },
+        { z: 0.72, hw: 0.86, y0: 0.30, y1: 1.02 },
+        { z: 0.28, hw: 0.78, y0: 0.32, y1: 1.34 },
+        { z: -0.22, hw: 0.76, y0: 0.32, y1: 1.40 },
+        { z: -0.72, hw: 0.78, y0: 0.32, y1: 1.32 },
+        { z: -1.12, hw: 0.86, y0: 0.30, y1: 0.96 },
+        { z: -1.52, hw: 0.88, y0: 0.28, y1: 0.84 },
+        { z: -1.98, hw: 0.80, y0: 0.28, y1: 0.72 },
+        { z: -2.30, hw: 0.58, y0: 0.32, y1: 0.58 }
+      ];
+      const segs = 10;
+      const positions = [];
+      const normals = [];
+      const indices = [];
+      function ringPoint(sec, a) {
+        const nearWheel = Math.abs(sec.z - 1.42) < 0.42 || Math.abs(sec.z + 1.42) < 0.42;
+        const lower = Math.sin(a) < -0.05;
+        const hw = nearWheel && lower ? sec.hw * 0.70 : sec.hw;
+        const yMid = (sec.y0 + sec.y1) * 0.5;
+        const yRad = (sec.y1 - sec.y0) * 0.5;
+        const x = Math.cos(a) * hw;
+        let y = yMid + Math.sin(a) * yRad;
+        if (nearWheel && y < 0.58) y = 0.58 + (y - 0.58) * 0.25;
+        return [x, y, sec.z];
+      }
+      for (let s = 0; s < sections.length; s++) {
+        for (let i = 0; i <= segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          const p = ringPoint(sections[s], a);
+          positions.push(p[0], p[1], p[2]);
+          const nx = Math.cos(a);
+          const ny = Math.sin(a);
+          const nl = Math.hypot(nx, ny) || 1;
+          normals.push(nx / nl, ny / nl, 0);
+        }
+      }
+      for (let s = 0; s < sections.length - 1; s++) {
+        for (let i = 0; i < segs; i++) {
+          const a = s * (segs + 1) + i;
+          const b = a + segs + 1;
+          indices.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array((positions.length / 3) * 2), 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+    const cab = loftTaxiBody();
     paintColor(cab, 0xf5c400);
-    const hood = new THREE.BoxGeometry(1.68, 0.12, 1.72);
-    hood.translate(0, 0.80, 1.42);
+    const hood = roundedPanel(1.42, 0.05, 1.15, 0.03, 3);
+    hood.translate(0, 0.84, 1.22);
     hood.rotateX(-0.08);
     paintColor(hood, 0xf6c80a);
-    const hoodNose = new THREE.BoxGeometry(1.54, 0.18, 0.42);
-    hoodNose.translate(0, 0.66, 2.22);
+    const hoodNose = roundedPanel(1.10, 0.10, 0.18, 0.04, 3);
+    hoodNose.translate(0, 0.58, 2.28);
     paintColor(hoodNose, 0xe8b400);
-    const trunk = new THREE.BoxGeometry(1.68, 0.14, 1.12);
-    trunk.translate(0, 0.82, -1.68);
+    const trunk = roundedPanel(1.36, 0.06, 0.70, 0.03, 3);
+    trunk.translate(0, 0.82, -1.58);
     paintColor(trunk, 0xf6c80a);
-    const cabin = new THREE.BoxGeometry(1.42, 0.36, 1.78);
-    cabin.translate(0, 1.08, -0.10);
+    const cabin = roundedPanel(1.22, 0.08, 1.15, 0.04, 3);
+    cabin.translate(0, 1.38, -0.08);
     paintColor(cabin, 0xf2c200);
-    const roofCap = new THREE.BoxGeometry(1.50, 0.08, 1.86);
-    roofCap.translate(0, 1.40, -0.10);
+    const roofCap = roundedPanel(1.28, 0.06, 1.22, 0.03, 3);
+    roofCap.translate(0, 1.44, -0.08);
     paintColor(roofCap, 0xf6c80a);
-    const pillarFL = new THREE.BoxGeometry(0.08, 0.40, 0.08);
-    pillarFL.translate(-0.72, 1.10, 0.78);
+    const pillarFL = new THREE.BoxGeometry(0.07, 0.42, 0.07);
+    pillarFL.translate(-0.70, 1.14, 0.80);
     paintColor(pillarFL, 0xf0c000);
     const pillarFR = pillarFL.clone();
-    pillarFR.translate(1.36, 0, 0);
+    pillarFR.translate(1.40, 0, 0);
     paintColor(pillarFR, 0xf0c000);
     const pillarRL = pillarFL.clone();
-    pillarRL.translate(0, 0, -1.62);
+    pillarRL.translate(0, 0, -1.68);
     paintColor(pillarRL, 0xf0c000);
     const pillarRR = pillarFR.clone();
-    pillarRR.translate(0, 0, -1.62);
+    pillarRR.translate(0, 0, -1.68);
     paintColor(pillarRR, 0xf0c000);
-    const windshield = new THREE.BoxGeometry(1.28, 0.40, 0.04);
-    windshield.translate(0, 1.16, 0.78);
-    windshield.rotateX(-0.52);
-    paintColor(windshield, 0x1a303c);
-    const rearGlassTaxi = new THREE.BoxGeometry(1.28, 0.32, 0.04);
-    rearGlassTaxi.translate(0, 1.18, -1.02);
-    rearGlassTaxi.rotateX(0.32);
-    paintColor(rearGlassTaxi, 0x2a4250);
-    const archFL = new THREE.BoxGeometry(0.20, 0.24, 0.78);
-    archFL.translate(-0.94, 0.50, 1.42);
-    paintColor(archFL, 0xd4a800);
-    const archFR = archFL.clone();
-    archFR.translate(1.88, 0, 0);
-    paintColor(archFR, 0xd4a800);
-    const archRL = archFL.clone();
-    archRL.translate(0, 0, -2.84);
-    paintColor(archRL, 0xd4a800);
-    const archRR = archFR.clone();
-    archRR.translate(0, 0, -2.84);
-    paintColor(archRR, 0xd4a800);
-    const taxiSign = new THREE.BoxGeometry(0.78, 0.20, 0.28);
-    taxiSign.translate(0, 1.48, -0.08);
-    paintColor(taxiSign, 0xfff6cc);
-    const skirtL = new THREE.BoxGeometry(0.08, 0.18, 4.42);
-    skirtL.translate(-0.92, 0.36, 0);
+    const windshield = new THREE.BoxGeometry(1.12, 0.46, 0.025);
+    windshield.translate(0, 1.12, 0.62);
+    windshield.rotateX(-0.55);
+    paintColor(windshield, 0x6f9aab);
+    const rearGlassTaxi = new THREE.BoxGeometry(1.10, 0.36, 0.025);
+    rearGlassTaxi.translate(0, 1.14, -0.78);
+    rearGlassTaxi.rotateX(0.42);
+    paintColor(rearGlassTaxi, 0x678fa0);
+    const archFL = wheelArch(-1, 1.42);
+    paintColor(archFL, 0x2a2410);
+    const archFR = wheelArch(1, 1.42);
+    paintColor(archFR, 0x2a2410);
+    const archRL = wheelArch(-1, -1.42);
+    paintColor(archRL, 0x2a2410);
+    const archRR = wheelArch(1, -1.42);
+    paintColor(archRR, 0x2a2410);
+    const wellFL = new THREE.CylinderGeometry(0.42, 0.42, 0.22, 12, 1, true);
+    wellFL.rotateZ(Math.PI / 2);
+    wellFL.translate(-0.86, 0.38, 1.42);
+    paintColor(wellFL, 0x1a1a1a);
+    const wellFR = wellFL.clone();
+    wellFR.translate(1.72, 0, 0);
+    paintColor(wellFR, 0x1a1a1a);
+    const wellRL = wellFL.clone();
+    wellRL.translate(0, 0, -2.84);
+    paintColor(wellRL, 0x1a1a1a);
+    const wellRR = wellFR.clone();
+    wellRR.translate(0, 0, -2.84);
+    paintColor(wellRR, 0x1a1a1a);
+    const skirtL = roundedPanel(0.08, 0.16, 3.4, 0.03, 3);
+    skirtL.translate(-0.90, 0.38, 0);
     paintColor(skirtL, 0x1a1a1a);
     const skirtR = skirtL.clone();
-    skirtR.translate(1.84, 0, 0);
+    skirtR.translate(1.80, 0, 0);
     paintColor(skirtR, 0x1a1a1a);
-    const glassF = new THREE.BoxGeometry(1.22, 0.32, 0.04);
-    glassF.translate(0, 1.16, 0.80);
-    paintColor(glassF, 0x314c5a);
-    const glassB = new THREE.BoxGeometry(1.22, 0.30, 0.04);
-    glassB.translate(0, 1.16, -1.00);
-    paintColor(glassB, 0x2a4250);
-    const glassL = new THREE.BoxGeometry(0.03, 0.28, 1.42);
-    glassL.translate(-0.70, 1.16, -0.10);
-    paintColor(glassL, 0x304a58);
+    const glassL = new THREE.BoxGeometry(0.025, 0.34, 1.22);
+    glassL.translate(-0.74, 1.16, -0.06);
+    paintColor(glassL, 0x6d98a8);
     const glassR = glassL.clone();
-    glassR.translate(1.40, 0, 0);
-    paintColor(glassR, 0x334e5c);
-    const headL = new THREE.BoxGeometry(0.34, 0.12, 0.08);
-    headL.translate(-0.62, 0.56, 2.34);
+    glassR.translate(1.48, 0, 0);
+    paintColor(glassR, 0x6d98a8);
+    const headL = roundedPanel(0.36, 0.12, 0.08, 0.03, 3);
+    headL.translate(-0.58, 0.58, 2.30);
     paintColor(headL, 0xfff4cc);
     const headR = headL.clone();
-    headR.translate(1.24, 0, 0);
+    headR.translate(1.16, 0, 0);
     paintColor(headR, 0xfff4cc);
-    const tailL = new THREE.BoxGeometry(0.32, 0.10, 0.08);
-    tailL.translate(-0.64, 0.56, -2.34);
+    const tailL = roundedPanel(0.34, 0.11, 0.07, 0.03, 3);
+    tailL.translate(-0.60, 0.58, -2.30);
     paintColor(tailL, 0xd42222);
     const tailR = tailL.clone();
-    tailR.translate(1.28, 0, 0);
+    tailR.translate(1.20, 0, 0);
     paintColor(tailR, 0xd42222);
     const plate = new THREE.BoxGeometry(0.42, 0.12, 0.04);
-    plate.translate(0, 0.40, -2.36);
+    plate.translate(0, 0.42, -2.34);
     paintColor(plate, 0xf0e2a0);
-    const mirrorL = new THREE.BoxGeometry(0.16, 0.08, 0.12);
-    mirrorL.translate(-1.04, 0.96, 0.64);
+    const mirrorL = roundedPanel(0.16, 0.09, 0.10, 0.03, 3);
+    mirrorL.translate(-1.02, 0.98, 0.62);
     paintColor(mirrorL, 0x1a1a1a);
     const mirrorR = mirrorL.clone();
     mirrorR.translate(2.04, 0, 0);
     paintColor(mirrorR, 0x1a1a1a);
-    const checkerBandL = new THREE.BoxGeometry(0.05, 0.09, 4.12);
-    checkerBandL.translate(-0.94, 0.66, 0);
-    paintColor(checkerBandL, 0xf4f1e6);
-    const checkerBandR = checkerBandL.clone();
-    checkerBandR.translate(1.88, 0, 0);
-    paintColor(checkerBandR, 0xf4f1e6);
     const checkerBits = [];
-    for (let i = 0; i < 14; i++) {
-      const bitL = new THREE.BoxGeometry(0.055, 0.08, 0.26);
-      bitL.translate(-0.945, 0.66, -1.85 + i * 0.28);
+    for (let i = 0; i < 16; i++) {
+      const bitL = new THREE.BoxGeometry(0.05, 0.08, 0.22);
+      bitL.translate(-0.93, 0.68, -1.70 + i * 0.22);
       paintColor(bitL, i % 2 ? 0x141414 : 0xf7f4ea);
       const bitR = bitL.clone();
-      bitR.translate(1.85, 0, 0);
+      bitR.translate(1.86, 0, 0);
       paintColor(bitR, i % 2 ? 0x141414 : 0xf7f4ea);
       checkerBits.push(bitL, bitR);
     }
-    const checker = new THREE.BoxGeometry(1.74, 0.04, 3.7);
-    checker.translate(0, 0.40, 0);
-    paintColor(checker, 0x1a1a1a);
-    const rocker = new THREE.BoxGeometry(1.92, 0.10, 4.42);
+    const rocker = roundedPanel(1.88, 0.10, 4.20, 0.04, 3);
     rocker.translate(0, 0.34, 0);
     paintColor(rocker, 0x1c1c1c);
-    const bumperF = new THREE.BoxGeometry(1.94, 0.14, 0.16);
-    bumperF.translate(0, 0.34, 2.36);
+    const bumperF = roundedPanel(1.90, 0.16, 0.18, 0.05, 3);
+    bumperF.translate(0, 0.36, 2.32);
     paintColor(bumperF, 0xd8dde2);
     const bumperB = bumperF.clone();
-    bumperB.translate(0, 0, -4.72);
+    bumperB.translate(0, 0, -4.64);
     paintColor(bumperB, 0xd8dde2);
-    const lamp = new THREE.BoxGeometry(0.62, 0.18, 0.34);
-    lamp.translate(0, 1.46, -0.08);
-    paintColor(lamp, 0xfff4c0);
-    const lampBase = new THREE.BoxGeometry(0.68, 0.06, 0.4);
-    lampBase.translate(0, 1.34, -0.08);
-    paintColor(lampBase, 0x1c1c1c);
+    const lamp = roundedPanel(0.72, 0.18, 0.26, 0.04, 4);
+    lamp.translate(0, 1.58, -0.06);
+    paintColor(lamp, 0xfff6d0);
+    const lampBase = roundedPanel(0.80, 0.045, 0.32, 0.02, 3);
+    lampBase.translate(0, 1.47, -0.06);
+    paintColor(lampBase, 0x141414);
+    const lampGlow = roundedPanel(0.60, 0.12, 0.025, 0.012, 3);
+    lampGlow.translate(0, 1.58, 0.09);
+    paintColor(lampGlow, 0xfffdf2);
+    const lampGlowB = lampGlow.clone();
+    lampGlowB.translate(0, 0, -0.30);
+    paintColor(lampGlowB, 0xfffdf2);
+    const lampSide = roundedPanel(0.03, 0.14, 0.22, 0.01, 2);
+    lampSide.translate(-0.40, 1.58, -0.04);
+    paintColor(lampSide, 0xffe28a);
+    const lampSideR = lampSide.clone();
+    lampSideR.translate(0.80, 0, 0);
+    paintColor(lampSideR, 0xffe28a);
     const wheelGeo = [];
     const wheelSpots = [[-0.92, 1.42], [0.92, 1.42], [-0.92, -1.42], [0.92, -1.42]];
     for (let w = 0; w < wheelSpots.length; w++) {
-      const wheel = new THREE.CylinderGeometry(0.40, 0.40, 0.28, 16);
+      const wheel = new THREE.CylinderGeometry(0.38, 0.38, 0.26, 18);
       wheel.rotateZ(Math.PI / 2);
       wheel.translate(wheelSpots[w][0], 0.36, wheelSpots[w][1]);
       paintColor(wheel, 0x0e1012);
       wheelGeo.push(wheel);
-      const rim = new THREE.CylinderGeometry(0.16, 0.16, 0.28, 10);
+      const rim = new THREE.CylinderGeometry(0.18, 0.18, 0.27, 12);
       rim.rotateZ(Math.PI / 2);
       rim.translate(wheelSpots[w][0], 0.36, wheelSpots[w][1]);
-      paintColor(rim, 0x6a7278);
+      paintColor(rim, 0xc5ccd2);
       wheelGeo.push(rim);
+      const hub = new THREE.CylinderGeometry(0.07, 0.07, 0.28, 8);
+      hub.rotateZ(Math.PI / 2);
+      hub.translate(wheelSpots[w][0], 0.36, wheelSpots[w][1]);
+      paintColor(hub, 0x4a5056);
+      wheelGeo.push(hub);
     }
-    addInstances(mergeParts([cab, hood, hoodNose, trunk, cabin, roofCap, pillarFL, pillarFR, pillarRL, pillarRR, windshield, rearGlassTaxi, archFL, archFR, archRL, archRR, taxiSign, skirtL, skirtR, glassF, glassB, glassL, glassR, checkerBandL, checkerBandR, checker, rocker, bumperF, bumperB, lamp, lampBase, headL, headR, tailL, tailR, plate, mirrorL, mirrorR].concat(checkerBits, wheelGeo)), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.28, envMapIntensity: 1.05 }), taxis);
+    addInstances(mergeParts([cab, hood, hoodNose, trunk, cabin, roofCap, pillarFL, pillarFR, pillarRL, pillarRR, windshield, rearGlassTaxi, archFL, archFR, archRL, archRR, wellFL, wellFR, wellRL, wellRR, skirtL, skirtR, glassL, glassR, rocker, bumperF, bumperB, lamp, lampBase, lampGlow, lampGlowB, lampSide, lampSideR, headL, headR, tailL, tailR, plate, mirrorL, mirrorR].concat(checkerBits, wheelGeo)), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.22, envMapIntensity: 1.05 }), taxis);
     streetTaxis = taxis;
 
     const trees = [];
@@ -5765,7 +5897,8 @@ function boot(THREE) {
       shader.fragmentShader = "uniform float uSuitScale;\nuniform float uRadial;\nvarying vec3 vSuitPos;\nvarying vec3 vSuitNrm;\n" + shader.fragmentShader;
       shader.fragmentShader = shader.fragmentShader.replace("void main()", `
         float webLine(float d, float w) {
-          return 1.0 - smoothstep(w, w + 0.008, d);
+          float aa = max(fwidth(d) * 1.6, 0.018);
+          return 1.0 - smoothstep(w, w + aa, d);
         }
         float diamondWeb(vec2 p) {
           float a = 0.785398163;
@@ -5774,16 +5907,17 @@ function boot(THREE) {
           vec2 r = vec2(cs * p.x - sn * p.y, sn * p.x + cs * p.y);
           float dx = abs(fract(r.x) - 0.5);
           float dy = abs(fract(r.y) - 0.5);
-          return max(webLine(0.5 - dx, 0.034), webLine(0.5 - dy, 0.034));
+          float fade = 1.0 - smoothstep(0.045, 0.16, fwidth(r.x) + fwidth(r.y));
+          return max(webLine(0.5 - dx, 0.062), webLine(0.5 - dy, 0.062)) * fade;
         }
         float maskWeb(vec3 p) {
           vec2 f = vec2(p.x, p.y - 1.70);
           float r = length(f);
           float ang = atan(f.y, f.x);
           float spoke = abs(sin(ang * 8.0));
-          float spokeLine = webLine(spoke * max(r, 0.010) * 9.0, 0.010) * step(0.012, r);
-          float ring = abs(fract(r * 11.0 + 0.04 * sin(ang * 16.0)) - 0.5);
-          float ringLine = webLine(ring, 0.022) * step(0.014, r) * step(r, 0.128);
+          float spokeLine = webLine(spoke * max(r, 0.012) * 7.2, 0.016) * step(0.014, r);
+          float ring = abs(fract(r * 8.0 + 0.03 * sin(ang * 12.0)) - 0.5);
+          float ringLine = webLine(ring, 0.034) * step(0.016, r) * step(r, 0.132);
           float face = smoothstep(-0.005, 0.028, p.z);
           float rear = diamondWeb(vec2(p.x, p.y) * 12.0) * (1.0 - face);
           return max(max(spokeLine, ringLine) * face, rear * 0.85);
@@ -5793,9 +5927,9 @@ function boot(THREE) {
           float r = length(f);
           float ang = atan(f.y, f.x);
           float spoke = abs(sin(ang * 8.0));
-          float spokeLine = webLine(spoke * max(r, 0.016) * 10.0, 0.011) * step(0.018, r);
-          float ring = abs(fract(r * 9.5) - 0.5);
-          float ringLine = webLine(ring, 0.026) * step(0.02, r) * step(r, 0.28);
+          float spokeLine = webLine(spoke * max(r, 0.018) * 7.4, 0.018) * step(0.02, r);
+          float ring = abs(fract(r * 6.4) - 0.5);
+          float ringLine = webLine(ring, 0.040) * step(0.024, r) * step(r, 0.26);
           float torso = step(1.10, p.y) * step(p.y, 1.54) * step(abs(p.x), 0.24);
           return max(spokeLine, ringLine) * torso * 0.42;
         }
@@ -5812,9 +5946,9 @@ function boot(THREE) {
           if (uRadial > 0.5) {
             web = maskWeb(vSuitPos);
           } else {
-            web = diamondWeb(vSuitPos.zy * uSuitScale) * suitBlend.x
-              + diamondWeb(vSuitPos.xz * uSuitScale) * suitBlend.y
-              + diamondWeb(vSuitPos.xy * uSuitScale) * suitBlend.z;
+            web = diamondWeb(vSuitPos.zy * uSuitScale * 0.58) * suitBlend.x
+              + diamondWeb(vSuitPos.xz * uSuitScale * 0.58) * suitBlend.y
+              + diamondWeb(vSuitPos.xy * uSuitScale * 0.58) * suitBlend.z;
             web = max(web * 0.88, chestWeb(vSuitPos));
           }
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.035, 0.028, 0.032), clamp(web, 0.0, 1.0) * 0.94);
@@ -5822,7 +5956,7 @@ function boot(THREE) {
         #endif
       `);
     };
-    mat.customProgramCacheKey = () => "suit-triplanar-" + scale + "-" + (radial ? "mask" : "body");
+    mat.customProgramCacheKey = () => "suit-triplanar-soft-" + scale + "-" + (radial ? "mask" : "body");
   }
 
   function paintWebSuit(base) {
@@ -5850,45 +5984,47 @@ function boot(THREE) {
 
   function paintSpiderEmblem() {
     const canvas = document.createElement("canvas");
-    canvas.width = 512;
-    canvas.height = 512;
+    canvas.width = 1024;
+    canvas.height = 1024;
     const g = canvas.getContext("2d");
-    g.clearRect(0, 0, 512, 512);
+    g.clearRect(0, 0, 1024, 1024);
     g.fillStyle = "#05070b";
     g.strokeStyle = "#05070b";
     g.lineCap = "round";
     g.lineJoin = "round";
     g.beginPath();
-    g.ellipse(256, 156, 28, 32, 0, 0, Math.PI * 2);
+    g.ellipse(512, 312, 54, 62, 0, 0, Math.PI * 2);
     g.fill();
     g.beginPath();
-    g.moveTo(256, 184);
-    g.bezierCurveTo(304, 196, 322, 250, 304, 304);
-    g.bezierCurveTo(290, 348, 222, 348, 208, 304);
-    g.bezierCurveTo(190, 250, 208, 196, 256, 184);
+    g.moveTo(512, 368);
+    g.bezierCurveTo(608, 392, 644, 500, 608, 608);
+    g.bezierCurveTo(580, 696, 444, 696, 416, 608);
+    g.bezierCurveTo(380, 500, 416, 392, 512, 368);
     g.fill();
     const legs = [
-      [[22, 168], [96, 96], [158, 58], [214, 18]],
-      [[26, 206], [118, 168], [176, 150], [236, 92]],
-      [[24, 250], [120, 268], [176, 308], [228, 372]],
-      [[18, 292], [86, 346], [132, 404], [168, 478]],
-      [[-22, 168], [-96, 96], [-158, 58], [-214, 18]],
-      [[-26, 206], [-118, 168], [-176, 150], [-236, 92]],
-      [[-24, 250], [-120, 268], [-176, 308], [-228, 372]],
-      [[-18, 292], [-86, 346], [-132, 404], [-168, 478]]
+      [[44, 336], [192, 192], [316, 116], [428, 36]],
+      [[52, 412], [236, 336], [352, 300], [472, 184]],
+      [[48, 500], [240, 536], [352, 616], [456, 744]],
+      [[36, 584], [172, 692], [264, 808], [336, 956]],
+      [[-44, 336], [-192, 192], [-316, 116], [-428, 36]],
+      [[-52, 412], [-236, 336], [-352, 300], [-472, 184]],
+      [[-48, 500], [-240, 536], [-352, 616], [-456, 744]],
+      [[-36, 584], [-172, 692], [-264, 808], [-336, 956]]
     ];
     for (let i = 0; i < legs.length; i++) {
       const leg = legs[i];
-      g.lineWidth = i % 4 === 0 || i % 4 === 3 ? 18 : 22;
+      g.lineWidth = i % 4 === 0 || i % 4 === 3 ? 34 : 40;
       g.beginPath();
-      g.moveTo(256 + leg[0][0], leg[0][1]);
-      g.quadraticCurveTo(256 + leg[1][0], leg[1][1], 256 + leg[2][0], leg[2][1]);
-      g.quadraticCurveTo(256 + (leg[2][0] + leg[3][0]) * 0.5, (leg[2][1] + leg[3][1]) * 0.5, 256 + leg[3][0], leg[3][1]);
+      g.moveTo(512 + leg[0][0], leg[0][1]);
+      g.quadraticCurveTo(512 + leg[1][0], leg[1][1], 512 + leg[2][0], leg[2][1]);
+      g.quadraticCurveTo(512 + (leg[2][0] + leg[3][0]) * 0.5, (leg[2][1] + leg[3][1]) * 0.5, 512 + leg[3][0], leg[3][1]);
       g.stroke();
     }
     const tex = finishTexture(canvas);
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = 8;
+    textures.push(tex);
     return tex;
   }
 
@@ -5929,6 +6065,8 @@ function boot(THREE) {
     const tex = finishTexture(canvas);
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = 8;
+    textures.push(tex);
     return tex;
   }
 
@@ -5959,29 +6097,33 @@ function boot(THREE) {
     const maskMap = paintMaskSuit();
     redMap.repeat.set(1.02, 1.18);
     blueMap.repeat.set(0.96, 1.12);
+    redMap.anisotropy = 8;
+    blueMap.anisotropy = 8;
+    maskMap.anisotropy = 8;
+    textures.push(redMap, blueMap, maskMap);
     const suit = new THREE.MeshStandardMaterial({
       map: redMap,
       normalMap: weave,
-      normalScale: new THREE.Vector2(0.16, 0.16),
-      roughness: 0.86,
-      metalness: 0.03,
-      envMapIntensity: 0.12
+      normalScale: new THREE.Vector2(0.10, 0.10),
+      roughness: 0.92,
+      metalness: 0.02,
+      envMapIntensity: 0.08
     });
     const blue = new THREE.MeshStandardMaterial({
       map: blueMap,
       normalMap: weave,
-      normalScale: new THREE.Vector2(0.16, 0.16),
-      roughness: 0.86,
-      metalness: 0.03,
-      envMapIntensity: 0.12
+      normalScale: new THREE.Vector2(0.10, 0.10),
+      roughness: 0.92,
+      metalness: 0.02,
+      envMapIntensity: 0.08
     });
     const mask = new THREE.MeshStandardMaterial({
       map: maskMap,
       normalMap: weave,
-      normalScale: new THREE.Vector2(0.12, 0.12),
-      roughness: 0.82,
-      metalness: 0.03,
-      envMapIntensity: 0.1
+      normalScale: new THREE.Vector2(0.08, 0.08),
+      roughness: 0.90,
+      metalness: 0.02,
+      envMapIntensity: 0.08
     });
     applySuitTriplanar(suit, 1.05, false);
     applySuitTriplanar(blue, 0.98, false);
@@ -6024,18 +6166,18 @@ function boot(THREE) {
     const pelvis = bone("pelvis", null, 0, 0.96, 0);
     const waist = bone("waist", pelvis, 0, 0.13, 0);
     const chest = bone("chest", waist, 0, 0.18, 0);
-    const neck = bone("neck", chest, 0, 0.20, 0.01);
-    const head = bone("head", neck, 0, 0.11, 0.015);
+    const neck = bone("neck", chest, 0, 0.22, 0.012);
+    const head = bone("head", neck, 0, 0.13, 0.018);
     function arm(side, sign) {
-      bone("shoulder" + side, chest, sign * 0.168, 0.152, 0);
-      bone("upper" + side, joints["shoulder" + side], sign * 0.186, -0.012, 0);
+      bone("shoulder" + side, chest, sign * 0.188, 0.092, 0);
+      bone("upper" + side, joints["shoulder" + side], sign * 0.168, -0.018, 0);
       bone("elbow" + side, joints["upper" + side], sign * 0.028, -0.322, 0.01);
       bone("forearm" + side, joints["elbow" + side], 0, -0.02, 0);
       bone("wrist" + side, joints["forearm" + side], sign * 0.008, -0.292, 0.01);
       bone("hand" + side, joints["wrist" + side], 0, -0.072, 0.018);
     }
     function leg(side, sign) {
-      bone("hip" + side, pelvis, sign * 0.102, -0.045, 0);
+      bone("hip" + side, pelvis, sign * 0.128, -0.045, 0);
       bone("thigh" + side, joints["hip" + side], 0, -0.02, 0);
       bone("knee" + side, joints["thigh" + side], 0, -0.418, 0);
       bone("shin" + side, joints["knee" + side], 0, -0.02, 0);
@@ -6121,49 +6263,48 @@ function boot(THREE) {
     function torsoShape(a, t) {
       const front = Math.sin(a);
       const side = Math.abs(Math.cos(a));
-      const pec = t > 0.50 && t < 0.86 && front > 0.04 ? 1 + front * 0.30 : 1;
-      const lat = t > 0.38 && t < 0.82 ? 1 + side * 0.14 : 1;
-      const waist = t > 0.08 && t < 0.42 ? 0.74 + (0.42 - t) * 0.04 : 1;
-      const delt = t > 0.74 ? 1 + side * 0.30 : 1;
-      const abs = t > 0.20 && t < 0.52 && front > 0.22 ? 1.08 : 1;
-      const scap = t > 0.56 && t < 0.88 && front < -0.12 ? 1.08 : 1;
-      const sternum = t > 0.54 && t < 0.82 && Math.abs(front) < 0.16 ? 0.92 : 1;
+      const pec = t > 0.52 && t < 0.84 && front > 0.04 ? 1 + front * 0.18 : 1;
+      const lat = t > 0.40 && t < 0.80 ? 1 + side * 0.08 : 1;
+      const waist = t > 0.10 && t < 0.40 ? 0.78 + (0.40 - t) * 0.06 : 1;
+      const delt = t > 0.78 ? 1 + side * 0.10 : 1;
+      const abs = t > 0.22 && t < 0.50 && front > 0.22 ? 1.04 : 1;
+      const scap = t > 0.56 && t < 0.86 && front < -0.12 ? 1.04 : 1;
+      const sternum = t > 0.54 && t < 0.80 && Math.abs(front) < 0.16 ? 0.96 : 1;
       return { rx: lat * waist * delt, rz: pec * abs * scap * sternum, oz: front > 0 ? front * 0.034 : -0.016 };
     }
     function headShape(a, t) {
       const front = Math.max(0, Math.sin(a));
       const back = Math.max(0, -Math.sin(a));
       const side = Math.abs(Math.cos(a));
-      const jaw = t < 0.46 ? 0.56 + t * 0.72 : 1;
-      const chin = t < 0.18 ? 0.62 + t * 1.18 : 1;
-      const brow = t > 0.48 && t < 0.74 ? 1.10 : 1;
-      const temple = side > 0.46 && t > 0.44 && t < 0.80 ? 0.84 : 1;
-      const occiput = back > 0.12 && t > 0.40 && t < 0.92 ? 1.08 : 1;
-      const cheek = front > 0.22 && t > 0.24 && t < 0.52 ? 1.02 : 1;
-      const face = front > 0.16 ? 0.80 : 1.0;
-      const nose = front > 0.68 && t > 0.28 && t < 0.54 ? 1.12 : 1;
-      const jawCorner = side > 0.44 && t < 0.36 ? 0.82 : 1;
-      const crown = t > 0.88 ? 0.90 : 1;
+      const jaw = t < 0.42 ? 0.78 + t * 0.42 : 1;
+      const chin = t < 0.16 ? 0.74 + t * 1.35 : 1;
+      const brow = t > 0.50 && t < 0.72 ? 1.06 : 1;
+      const temple = side > 0.50 && t > 0.46 && t < 0.78 ? 0.90 : 1;
+      const occiput = back > 0.12 && t > 0.42 && t < 0.90 ? 1.06 : 1;
+      const cheek = front > 0.22 && t > 0.26 && t < 0.50 ? 1.03 : 1;
+      const face = front > 0.18 ? 0.94 : 1.0;
+      const nose = front > 0.70 && t > 0.30 && t < 0.52 ? 1.06 : 1;
+      const jawCorner = side > 0.48 && t < 0.34 ? 0.90 : 1;
+      const crown = t > 0.90 ? 0.94 : 1;
       return {
         rx: jaw * brow * temple * chin * occiput * cheek * jawCorner * crown,
         rz: jaw * face * chin * nose * crown,
-        oz: front * 0.018 - (t < 0.14 ? 0.010 : 0) + back * 0.012
+        oz: front * 0.012 - (t < 0.12 ? 0.006 : 0) + back * 0.010
       };
     }
 
     addLoft([
-      { x: 0, y: 0.90, z: 0.00, rx: 0.148, rz: 0.100 },
-      { x: 0, y: 0.97, z: 0.00, rx: 0.138, rz: 0.096 },
-      { x: 0, y: 1.05, z: 0.00, rx: 0.108, rz: 0.080 },
-      { x: 0, y: 1.13, z: 0.002, rx: 0.118, rz: 0.090 },
-      { x: 0, y: 1.21, z: 0.008, rx: 0.156, rz: 0.114 },
-      { x: 0, y: 1.29, z: 0.012, rx: 0.184, rz: 0.130 },
-      { x: 0, y: 1.37, z: 0.014, rx: 0.198, rz: 0.132 },
-      { x: 0, y: 1.44, z: 0.010, rx: 0.236, rz: 0.136 },
-      { x: 0, y: 1.50, z: 0.004, rx: 0.262, rz: 0.124 },
-      { x: 0, y: 1.535, z: 0.000, rx: 0.168, rz: 0.094 },
-      { x: 0, y: 1.555, z: 0.000, rx: 0.100, rz: 0.076 },
-      { x: 0, y: 1.572, z: 0.000, rx: 0.060, rz: 0.056 }
+      { x: 0, y: 0.90, z: 0.00, rx: 0.128, rz: 0.094 },
+      { x: 0, y: 0.98, z: 0.00, rx: 0.122, rz: 0.088 },
+      { x: 0, y: 1.06, z: 0.00, rx: 0.118, rz: 0.084 },
+      { x: 0, y: 1.14, z: 0.002, rx: 0.128, rz: 0.092 },
+      { x: 0, y: 1.22, z: 0.006, rx: 0.158, rz: 0.108 },
+      { x: 0, y: 1.30, z: 0.010, rx: 0.178, rz: 0.118 },
+      { x: 0, y: 1.38, z: 0.010, rx: 0.186, rz: 0.120 },
+      { x: 0, y: 1.45, z: 0.006, rx: 0.176, rz: 0.112 },
+      { x: 0, y: 1.51, z: 0.002, rx: 0.148, rz: 0.096 },
+      { x: 0, y: 1.555, z: 0.000, rx: 0.092, rz: 0.072 },
+      { x: 0, y: 1.585, z: 0.000, rx: 0.062, rz: 0.056 }
     ], 48, boneIndex.pelvis, boneIndex.chest, "red", torsoShape);
     addLoft([
       { x: 0, y: 0.86, z: 0.00, rx: 0.134, rz: 0.092 },
@@ -6184,32 +6325,32 @@ function boot(THREE) {
       { x: 0.184, y: 1.48, z: 0.00, rx: 0.022, rz: 0.064 }
     ], 12, boneIndex.waist, boneIndex.chest, "blue");
     addLoft([
-      { x: -0.186, y: 1.438, z: 0.00, rx: 0.058, rz: 0.054 },
-      { x: -0.214, y: 1.478, z: 0.00, rx: 0.066, rz: 0.060 },
-      { x: -0.228, y: 1.448, z: 0.00, rx: 0.054, rz: 0.050 }
+      { x: -0.176, y: 1.368, z: 0.00, rx: 0.052, rz: 0.050 },
+      { x: -0.198, y: 1.392, z: 0.00, rx: 0.058, rz: 0.054 },
+      { x: -0.214, y: 1.368, z: 0.00, rx: 0.050, rz: 0.046 }
     ], 20, boneIndex.shoulderL, boneIndex.upperL, "red");
     addLoft([
-      { x: 0.186, y: 1.438, z: 0.00, rx: 0.058, rz: 0.054 },
-      { x: 0.214, y: 1.478, z: 0.00, rx: 0.066, rz: 0.060 },
-      { x: 0.228, y: 1.448, z: 0.00, rx: 0.054, rz: 0.050 }
+      { x: 0.176, y: 1.368, z: 0.00, rx: 0.052, rz: 0.050 },
+      { x: 0.198, y: 1.392, z: 0.00, rx: 0.058, rz: 0.054 },
+      { x: 0.214, y: 1.368, z: 0.00, rx: 0.050, rz: 0.046 }
     ], 20, boneIndex.shoulderR, boneIndex.upperR, "red");
     addLoft([
-      { x: 0, y: 1.50, z: 0.010, rx: 0.058, rz: 0.054 },
-      { x: 0, y: 1.548, z: 0.012, rx: 0.056, rz: 0.054 },
-      { x: 0, y: 1.592, z: 0.014, rx: 0.054, rz: 0.052 }
-    ], 20, boneIndex.neck, boneIndex.head, "mask");
+      { x: 0, y: 1.500, z: 0.012, rx: 0.058, rz: 0.054 },
+      { x: 0, y: 1.548, z: 0.014, rx: 0.056, rz: 0.052 },
+      { x: 0, y: 1.596, z: 0.016, rx: 0.054, rz: 0.052 },
+      { x: 0, y: 1.632, z: 0.018, rx: 0.058, rz: 0.056 }
+    ], 22, boneIndex.neck, boneIndex.head, "mask");
     addLoft([
-      { x: 0, y: 1.528, z: 0.030, rx: 0.026, rz: 0.036 },
-      { x: 0, y: 1.566, z: 0.040, rx: 0.036, rz: 0.052 },
-      { x: 0, y: 1.606, z: 0.042, rx: 0.048, rz: 0.068 },
-      { x: 0, y: 1.648, z: 0.034, rx: 0.060, rz: 0.076 },
-      { x: 0, y: 1.690, z: 0.024, rx: 0.070, rz: 0.080 },
-      { x: 0, y: 1.732, z: 0.012, rx: 0.074, rz: 0.080 },
-      { x: 0, y: 1.774, z: 0.002, rx: 0.072, rz: 0.076 },
-      { x: 0, y: 1.816, z: -0.006, rx: 0.066, rz: 0.072 },
-      { x: 0, y: 1.852, z: -0.008, rx: 0.056, rz: 0.060 },
-      { x: 0, y: 1.880, z: -0.008, rx: 0.038, rz: 0.040 },
-      { x: 0, y: 1.898, z: -0.006, rx: 0.016, rz: 0.018 }
+      { x: 0, y: 1.612, z: 0.028, rx: 0.062, rz: 0.070 },
+      { x: 0, y: 1.648, z: 0.030, rx: 0.078, rz: 0.086 },
+      { x: 0, y: 1.686, z: 0.026, rx: 0.090, rz: 0.096 },
+      { x: 0, y: 1.724, z: 0.018, rx: 0.098, rz: 0.100 },
+      { x: 0, y: 1.762, z: 0.010, rx: 0.100, rz: 0.100 },
+      { x: 0, y: 1.800, z: 0.002, rx: 0.098, rz: 0.098 },
+      { x: 0, y: 1.834, z: -0.004, rx: 0.090, rz: 0.092 },
+      { x: 0, y: 1.862, z: -0.006, rx: 0.072, rz: 0.074 },
+      { x: 0, y: 1.882, z: -0.006, rx: 0.042, rz: 0.044 },
+      { x: 0, y: 1.894, z: -0.004, rx: 0.016, rz: 0.018 }
     ], 48, boneIndex.head, boneIndex.head, "mask", headShape);
 
     function addLimb(x0, y0, z0, x1, y1, z1, r0, rMid, r1, boneA, boneB, color, segs, flatten, shape) {
@@ -6236,60 +6377,60 @@ function boot(THREE) {
         return { rx: 1, rz: 1 + front * frontAmt * peak + back * backAmt * peak };
       };
     }
-    addLimb(-0.236, 1.46, 0.00, -0.318, 1.08, 0.012, 0.092, 0.118, 0.070, boneIndex.shoulderL, boneIndex.upperL, "red", 28, 0.88, muscleShape(0.32, 0.18));
-    addLimb(-0.314, 1.12, 0.014, -0.332, 0.74, 0.022, 0.068, 0.084, 0.052, boneIndex.elbowL, boneIndex.forearmL, "red", 24, 0.86, muscleShape(0.20, 0.14));
-    addLimb(0.236, 1.46, 0.00, 0.318, 1.08, 0.012, 0.092, 0.118, 0.070, boneIndex.shoulderR, boneIndex.upperR, "red", 28, 0.88, muscleShape(0.32, 0.18));
-    addLimb(0.314, 1.12, 0.014, 0.332, 0.74, 0.022, 0.068, 0.084, 0.052, boneIndex.elbowR, boneIndex.forearmR, "red", 24, 0.86, muscleShape(0.20, 0.14));
-    addLimb(-0.100, 0.98, 0.00, -0.108, 0.42, 0.010, 0.092, 0.110, 0.070, boneIndex.hipL, boneIndex.thighL, "blue", 26, 0.92, muscleShape(0.12, 0.08));
-    addLimb(-0.108, 0.50, 0.010, -0.108, 0.10, 0.012, 0.064, 0.082, 0.048, boneIndex.kneeL, boneIndex.shinL, "blue", 24, 0.90, muscleShape(0.06, 0.14));
-    addLimb(0.100, 0.98, 0.00, 0.108, 0.42, 0.010, 0.092, 0.110, 0.070, boneIndex.hipR, boneIndex.thighR, "blue", 26, 0.92, muscleShape(0.12, 0.08));
-    addLimb(0.108, 0.50, 0.010, 0.108, 0.10, 0.012, 0.064, 0.082, 0.048, boneIndex.kneeR, boneIndex.shinR, "blue", 24, 0.90, muscleShape(0.06, 0.14));
+    addLimb(-0.214, 1.38, 0.00, -0.292, 1.04, 0.012, 0.078, 0.096, 0.062, boneIndex.shoulderL, boneIndex.upperL, "red", 28, 0.88, muscleShape(0.22, 0.12));
+    addLimb(-0.292, 1.06, 0.014, -0.318, 0.72, 0.020, 0.058, 0.070, 0.046, boneIndex.elbowL, boneIndex.forearmL, "red", 24, 0.86, muscleShape(0.14, 0.10));
+    addLimb(0.214, 1.38, 0.00, 0.292, 1.04, 0.012, 0.078, 0.096, 0.062, boneIndex.shoulderR, boneIndex.upperR, "red", 28, 0.88, muscleShape(0.22, 0.12));
+    addLimb(0.292, 1.06, 0.014, 0.318, 0.72, 0.020, 0.058, 0.070, 0.046, boneIndex.elbowR, boneIndex.forearmR, "red", 24, 0.86, muscleShape(0.14, 0.10));
+    addLimb(-0.136, 0.96, 0.00, -0.142, 0.46, 0.010, 0.070, 0.084, 0.056, boneIndex.hipL, boneIndex.thighL, "blue", 26, 0.92, muscleShape(0.10, 0.06));
+    addLimb(-0.142, 0.50, 0.010, -0.142, 0.12, 0.012, 0.050, 0.064, 0.040, boneIndex.kneeL, boneIndex.shinL, "blue", 24, 0.90, muscleShape(0.05, 0.12));
+    addLimb(0.136, 0.96, 0.00, 0.142, 0.46, 0.010, 0.070, 0.084, 0.056, boneIndex.hipR, boneIndex.thighR, "blue", 26, 0.92, muscleShape(0.10, 0.06));
+    addLimb(0.142, 0.50, 0.010, 0.142, 0.12, 0.012, 0.050, 0.064, 0.040, boneIndex.kneeR, boneIndex.shinR, "blue", 24, 0.90, muscleShape(0.05, 0.12));
     addLoft([
-      { x: -0.314, y: 1.12, z: 0.012, rx: 0.050, rz: 0.046 },
-      { x: -0.318, y: 1.06, z: 0.014, rx: 0.054, rz: 0.050 },
-      { x: -0.322, y: 1.00, z: 0.016, rx: 0.048, rz: 0.044 }
+      { x: -0.292, y: 1.08, z: 0.012, rx: 0.044, rz: 0.040 },
+      { x: -0.296, y: 1.03, z: 0.014, rx: 0.048, rz: 0.044 },
+      { x: -0.300, y: 0.98, z: 0.016, rx: 0.042, rz: 0.038 }
     ], 14, boneIndex.elbowL, boneIndex.elbowL, "red");
     addLoft([
-      { x: 0.314, y: 1.12, z: 0.012, rx: 0.050, rz: 0.046 },
-      { x: 0.318, y: 1.06, z: 0.014, rx: 0.054, rz: 0.050 },
-      { x: 0.322, y: 1.00, z: 0.016, rx: 0.048, rz: 0.044 }
+      { x: 0.292, y: 1.08, z: 0.012, rx: 0.044, rz: 0.040 },
+      { x: 0.296, y: 1.03, z: 0.014, rx: 0.048, rz: 0.044 },
+      { x: 0.300, y: 0.98, z: 0.016, rx: 0.042, rz: 0.038 }
     ], 14, boneIndex.elbowR, boneIndex.elbowR, "red");
     addLoft([
-      { x: -0.108, y: 0.50, z: 0.010, rx: 0.060, rz: 0.056 },
-      { x: -0.108, y: 0.45, z: 0.014, rx: 0.064, rz: 0.058 },
-      { x: -0.108, y: 0.40, z: 0.012, rx: 0.056, rz: 0.054 }
+      { x: -0.142, y: 0.50, z: 0.010, rx: 0.050, rz: 0.048 },
+      { x: -0.142, y: 0.45, z: 0.022, rx: 0.054, rz: 0.052 },
+      { x: -0.142, y: 0.40, z: 0.012, rx: 0.048, rz: 0.046 }
     ], 14, boneIndex.kneeL, boneIndex.kneeL, "blue");
     addLoft([
-      { x: 0.108, y: 0.50, z: 0.010, rx: 0.060, rz: 0.056 },
-      { x: 0.108, y: 0.45, z: 0.014, rx: 0.064, rz: 0.058 },
-      { x: 0.108, y: 0.40, z: 0.012, rx: 0.056, rz: 0.054 }
+      { x: 0.142, y: 0.50, z: 0.010, rx: 0.050, rz: 0.048 },
+      { x: 0.142, y: 0.45, z: 0.022, rx: 0.054, rz: 0.052 },
+      { x: 0.142, y: 0.40, z: 0.012, rx: 0.048, rz: 0.046 }
     ], 14, boneIndex.kneeR, boneIndex.kneeR, "blue");
 
     function addHand(sign) {
-      const hx = sign * 0.334;
+      const hx = sign * 0.322;
       const boneA = sign < 0 ? boneIndex.handL : boneIndex.handR;
       addLoft([
-        { x: hx, y: 0.78, z: 0.022, rx: 0.034, rz: 0.024 },
-        { x: hx, y: 0.744, z: 0.032, rx: 0.048, rz: 0.022 },
-        { x: hx, y: 0.704, z: 0.038, rx: 0.046, rz: 0.020 },
-        { x: hx, y: 0.668, z: 0.040, rx: 0.042, rz: 0.018 }
+        { x: hx, y: 0.74, z: 0.022, rx: 0.030, rz: 0.022 },
+        { x: hx, y: 0.708, z: 0.030, rx: 0.042, rz: 0.020 },
+        { x: hx, y: 0.672, z: 0.036, rx: 0.040, rz: 0.018 },
+        { x: hx, y: 0.640, z: 0.038, rx: 0.036, rz: 0.016 }
       ], 16, boneA, boneA, "red");
       for (let f = 0; f < 4; f++) {
-        const fx = hx + (f - 1.5) * 0.020;
-        const curl = 0.008 + f * 0.002;
-        addLimb(fx, 0.668, 0.042, fx + sign * 0.002, 0.548, 0.056 + curl, 0.018, 0.016, 0.013, boneA, boneA, "red", 8, 0.80);
+        const fx = hx + (f - 1.5) * 0.018;
+        const curl = 0.006 + f * 0.002;
+        addLimb(fx, 0.640, 0.040, fx + sign * 0.002, 0.532, 0.052 + curl, 0.015, 0.014, 0.011, boneA, boneA, "red", 8, 0.80);
       }
-      addLimb(hx - sign * 0.036, 0.738, 0.034, hx - sign * 0.062, 0.668, 0.056, 0.018, 0.016, 0.013, boneA, boneA, "red", 8, 0.82);
+      addLimb(hx - sign * 0.032, 0.704, 0.032, hx - sign * 0.056, 0.640, 0.052, 0.015, 0.014, 0.011, boneA, boneA, "red", 8, 0.82);
     }
     function addBoot(sign) {
-      const bx = sign * 0.108;
+      const bx = sign * 0.142;
       const boneA = sign < 0 ? boneIndex.footL : boneIndex.footR;
       addLoft([
-        { x: bx, y: 0.118, z: 0.008, rx: 0.044, rz: 0.050 },
-        { x: bx, y: 0.072, z: 0.032, rx: 0.048, rz: 0.078 },
-        { x: bx, y: 0.032, z: 0.064, rx: 0.050, rz: 0.118 },
-        { x: bx, y: 0.014, z: 0.082, rx: 0.046, rz: 0.124 },
-        { x: bx, y: 0.008, z: 0.112, rx: 0.038, rz: 0.076 }
+        { x: bx, y: 0.128, z: 0.008, rx: 0.046, rz: 0.052 },
+        { x: bx, y: 0.078, z: 0.034, rx: 0.050, rz: 0.082 },
+        { x: bx, y: 0.036, z: 0.070, rx: 0.052, rz: 0.124 },
+        { x: bx, y: 0.016, z: 0.090, rx: 0.048, rz: 0.132 },
+        { x: bx, y: 0.008, z: 0.122, rx: 0.040, rz: 0.080 }
       ], 16, boneA, boneA, "red");
     }
     addHand(-1);
@@ -6328,15 +6469,24 @@ function boot(THREE) {
     cowl.bind(skeleton);
 
     function makeCurvedLens(sign) {
-      const geo = new THREE.PlaneGeometry(0.132, 0.086, 18, 14);
+      const geo = new THREE.PlaneGeometry(0.092, 0.070, 16, 12);
       const pos = geo.attributes.position;
       const uv = geo.attributes.uv;
       for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        const y = pos.getY(i);
-        const bend = Math.sqrt(Math.max(0.0004, 0.108 * 0.108 - x * x)) - 0.108;
-        pos.setZ(i, bend * 0.78);
-        pos.setY(i, y + x * sign * 0.08);
+        let x = pos.getX(i);
+        let y = pos.getY(i);
+        const nx = x / 0.046;
+        const ny = y / 0.035;
+        const corner = Math.max(Math.abs(nx), Math.abs(ny));
+        if (corner > 0.72) {
+          const pinch = 1 - (corner - 0.72) * 0.55;
+          x *= pinch;
+          y *= pinch;
+        }
+        const bend = Math.sqrt(Math.max(0.0004, 0.102 * 0.102 - x * x)) - 0.102;
+        pos.setX(i, x);
+        pos.setY(i, y + x * sign * 0.22);
+        pos.setZ(i, bend * 0.92);
         if (sign < 0) uv.setX(i, 1 - uv.getX(i));
       }
       geo.computeVertexNormals();
@@ -6344,18 +6494,19 @@ function boot(THREE) {
     }
     function addLens(sign) {
       const lens = new THREE.Mesh(makeCurvedLens(sign), lensMat);
-      lens.position.set(sign * 0.038, 0.188, 0.086);
-      lens.rotation.y = sign * 0.42;
-      lens.rotation.z = sign * -0.48;
+      lens.position.set(sign * 0.048, 0.126, 0.100);
+      lens.rotation.y = sign * 0.34;
+      lens.rotation.x = -0.06;
+      lens.rotation.z = sign * -0.28;
       head.add(lens);
     }
     addLens(-1);
     addLens(1);
-    const emblem = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.38), emblemMat);
-    emblem.position.set(0, 0.036, 0.196);
+    const emblem = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.32), emblemMat);
+    emblem.position.set(0, 0.028, 0.168);
     chest.add(emblem);
-    const backEmblem = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.38), emblemMat);
-    backEmblem.position.set(0, 0.036, -0.156);
+    const backEmblem = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.30), emblemMat);
+    backEmblem.position.set(0, 0.028, -0.132);
     backEmblem.rotation.y = Math.PI;
     chest.add(backEmblem);
     g.updateMatrixWorld(true);
@@ -6533,18 +6684,18 @@ function boot(THREE) {
       setJoint("kneeL", Math.max(0.42, stride) * 1.62, 0, 0);
       setJoint("kneeR", Math.max(0.42, -stride) * 1.62, 0, 0);
     } else {
-      setJoint("chest", 0.06, 0.04, 0);
-      setJoint("shoulderL", 0.16, 0.10, 0.28);
-      setJoint("shoulderR", 0.12, -0.08, -0.26);
-      setJoint("elbowL", -0.62, 0, 0.10);
-      setJoint("elbowR", -0.54, 0, -0.08);
-      setJoint("hipL", -0.08, 0, 0.08);
-      setJoint("hipR", 0.06, 0, -0.06);
-      setJoint("kneeL", 0.14, 0, 0);
-      setJoint("kneeR", 0.10, 0, 0);
-      setJoint("head", -0.06, 0.04, 0);
-      setJoint("handL", 0.08, 0, 0.04);
-      setJoint("handR", 0.06, 0, -0.04);
+      setJoint("chest", 0.04, 0.02, 0);
+      setJoint("shoulderL", 0.10, 0.02, -0.28);
+      setJoint("shoulderR", 0.08, -0.02, 0.28);
+      setJoint("elbowL", -0.42, 0, 0.04);
+      setJoint("elbowR", -0.38, 0, -0.04);
+      setJoint("hipL", -0.04, 0, 0.10);
+      setJoint("hipR", 0.03, 0, -0.10);
+      setJoint("kneeL", 0.12, 0, 0);
+      setJoint("kneeR", 0.08, 0, 0);
+      setJoint("head", -0.04, 0.02, 0);
+      setJoint("handL", 0.04, 0, 0.02);
+      setJoint("handR", 0.03, 0, -0.02);
     }
   }
 
