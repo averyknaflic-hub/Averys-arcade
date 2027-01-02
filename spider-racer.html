@@ -315,8 +315,8 @@
     padding: 14px 18px; max-width: min(520px, 92vw); text-align: center;
     pointer-events: auto;
   }
-  #story-prompt { top: 18%; pointer-events: none; }
-  #choice { top: 32%; }
+  #story-prompt { top: 11%; pointer-events: none; }
+  #choice { top: 11%; }
   #story-end { top: auto; bottom: 26px; }
   #choice { display: flex; flex-direction: column; gap: 8px; }
   #choice[hidden], #story-end[hidden], #story-prompt[hidden], #chase-hud[hidden] { display: none !important; }
@@ -726,7 +726,40 @@ function boot(THREE) {
   mergeBoneMeshes(hero.userData.joints.head);
   mergeBoneMeshes(hero.userData.joints.chest);
   if (story && story.car) { shareMaterials(story.car); mergeGroupMeshes(story.car); }
-  if (story && story.robber) { bakeMeshColors(story.robber); mergeGroupMeshes(story.robber); }
+  if (story && story.roofMesh) {
+    story.roofMesh.material = story.roofMesh.material.clone();
+    story.roofMesh.userData.baseMat = story.roofMesh.material;
+  }
+  if (story && story.roofLip) {
+    story.roofLip.material = story.roofLip.material.clone();
+    story.roofLip.userData.baseMat = story.roofLip.material;
+  }
+  if (story && story.robber) shareMaterials(story.robber);
+  if (story && story.driver) shareMaterials(story.driver);
+  if (story && story.bag) shareMaterials(story.bag);
+  if (story && story.interior) { shareMaterials(story.interior); mergeGroupMeshes(story.interior); }
+  if (story && story.cabin) { shareMaterials(story.cabin); mergeGroupMeshes(story.cabin); }
+  if (story && story.roofGlow) {
+    story.roofGlow.visible = false;
+    story.roofGlow.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      obj.material = obj.material.clone();
+      obj.material.transparent = true;
+      obj.material.depthWrite = false;
+      obj.frustumCulled = false;
+    });
+    const rim = story.roofGlow.children[0];
+    if (rim && rim.material) story.roofGlow.userData.rimMat = rim.material;
+    const wash = story.roofGlow.children[story.roofGlow.children.length - 1];
+    if (wash && wash.material) story.roofGlow.userData.washMat = wash.material;
+  }
+  if (story && story.bag) {
+    story.bag.visible = true;
+    story.bag.traverse((obj) => { if (obj.isMesh) obj.visible = true; });
+    shareMaterials(story.bag);
+    mergeGroupMeshes(story.bag);
+    story.bag.visible = false;
+  }
   if (story && story.police) {
     for (let i = 0; i < story.police.length; i++) {
       story.police[i].userData.siren.userData.keepMaterial = true;
@@ -796,7 +829,16 @@ function boot(THREE) {
   let drawScene = true;
   let cutT = 0;
   let choice = "";
-  let storyBeat = { swingPrompt: false, swung: false, flipPrompt: false, chased: false, caught: false };
+  let storyBeat = {
+    drop: false, swingPrompt: false, swung: false, flipPrompt: false, pullPrompt: false,
+    roofPrompt: false, ripped: false, driverPrompt: false, driverOut: false, boarded: false,
+    backseat: false, caught: false, roofHits: 0
+  };
+  let dropT = 0;
+  let cutKind = "";
+  let introSwing = false;
+  let roofPulse = 0;
+  let storyAim = null;
   const FLIP_DUR = 0.9;
   let coyote = COYOTE;
   let jumpBuffer = 0;
@@ -901,7 +943,7 @@ function boot(THREE) {
   function isPaused() {
     if (automated || touchMode) return false;
     if (!sessionStarted || finished) return false;
-    if (storyPhase === "choice" || storyPhase === "cutscene" || storyPhase === "done") return false;
+    if (storyPhase === "choice" || storyPhase === "cutscene" || storyPhase === "done" || storyPhase === "backseat") return false;
     return document.pointerLockElement !== canvas;
   }
 
@@ -946,6 +988,10 @@ function boot(THREE) {
     punchT = 0;
     driving = false;
     wheelOpen = false;
+    introSwing = false;
+    dropT = 0;
+    cutKind = "";
+    roofPulse = 0;
     setFocus(false);
     airTime = 0;
     fallSpeed = 0;
@@ -1005,9 +1051,8 @@ function boot(THREE) {
 
   function onMouseMove(e) {
     if (wheelOpen) {
-      wheelPick = e.movementY < 0 || wheelPick === "web" && e.clientY < window.innerHeight / 2 ? "web" : "fist";
-      if (e.movementY > 2) wheelPick = "fist";
-      if (e.movementY < -2) wheelPick = "web";
+      if (e.movementY > 1) wheelPick = "fist";
+      else if (e.movementY < -1) wheelPick = "web";
       document.querySelector("#wheel .web").classList.toggle("pick", wheelPick === "web");
       document.querySelector("#wheel .fist").classList.toggle("pick", wheelPick === "fist");
     }
@@ -1183,9 +1228,13 @@ function boot(THREE) {
   }
 
   function step(dt) {
-    if (storyPhase === "cutscene" || storyPhase === "done") {
+    if (storyPhase === "cutscene" || storyPhase === "done" || storyPhase === "backseat" || storyPhase === "rip") {
       vel.set(0, 0, 0);
+      if (storyPhase === "rip") stickStoryToCar();
       return;
+    }
+    if (storyPhase === "roof" || storyPhase === "rip" || storyPhase === "driver") {
+      stickStoryToCar();
     }
     const can = sessionStarted && !finished && !isPaused();
     let forward = 0;
@@ -1212,7 +1261,8 @@ function boot(THREE) {
     _wish.set(_flat.x * forward + _right.x * strafe, 0, _flat.z * forward + _right.z * strafe);
 
     if (can) {
-      const held = (webMouse || webTouch || forceWeb) && weapon === "web";
+      const held = ((webMouse || webTouch || forceWeb) && weapon === "web") || introSwing
+        || storyPhase === "tutorial2" || (storyPhase === "pull" && !storyBeat.caught);
       if (flipEdge) {
         flipEdge = false;
         const airborne = !grounded || pos.y > groundHeight(pos.x, pos.z) + EYE + 0.2;
@@ -1236,6 +1286,9 @@ function boot(THREE) {
       if (punchEdge) {
         punchEdge = false;
         tryPunch();
+      }
+      if (storyPhase === "driver" && (webMouse || webTouch || forceWeb) && weapon === "web" && !webLatched) {
+        if (tryWebDriver()) webLatched = true;
       }
       if (punchT > 0) punchT = Math.max(0, punchT - dt);
       updateZip(dt);
@@ -1268,7 +1321,9 @@ function boot(THREE) {
       if (!held) {
         if (swinging) releaseWeb(RELEASE_BOOST);
         webLatched = false;
-      } else if (!swinging && !webLatched && tryAttach()) {
+      } else if (!swinging && !webLatched && storyPhase !== "roof" && storyPhase !== "rip" && storyPhase !== "driver" && tryAttach()) {
+        webLatched = true;
+      } else if (!swinging && !webLatched && storyPhase === "driver" && tryWebDriver()) {
         webLatched = true;
       }
       if (jumpBuffer > 0) {
@@ -1817,6 +1872,7 @@ function boot(THREE) {
       if (oy < 42 && Math.abs(ox - bx) < 14.5 && Math.abs(oz - bz) < 108) {
         if (Math.abs(oz - (bz - 38)) < 7.2 || Math.abs(oz - (bz + 38)) < 7.2) return true;
       }
+      if (oy < 9.2 && Math.abs(ox - bx) < 12.2 && (Math.abs(oz - (bz - 96)) < 6.2 || Math.abs(oz - (bz + 96)) < 6.2)) return true;
     }
     if (story && story.warehouse) {
       const wx = story.warehouse.position.x;
@@ -1870,22 +1926,231 @@ function boot(THREE) {
       camera.position.set(photoCam.x, photoCam.y, photoCam.z);
       camera.up.set(0, 1, 0);
       camera.lookAt(photoCam.lx, photoCam.ly, photoCam.lz);
-    } else if ((storyPhase === "cutscene" || storyPhase === "done") && story && story.car) {
-      const cx = story.car.position.x;
-      const cy = story.car.position.y;
-      const cz = story.car.position.z;
-      if (choice === "bridge") {
-        camera.position.set(story.bridge.position.x + 8.6, 11.6, story.bridge.position.z - 16.4);
+    } else if ((storyPhase === "cutscene" || storyPhase === "done" || storyPhase === "backseat" || storyPhase === "rip") && story && story.car) {
+      const fx = Math.sin(story.carYaw);
+      const fz = Math.cos(story.carYaw);
+      const rx = Math.cos(story.carYaw);
+      const rz = -Math.sin(story.carYaw);
+      if (cutKind === "rip" || storyPhase === "rip") {
+        frameRipCamera();
+      } else if (cutKind === "driver") {
+        const dx = story.driverWorld ? story.driverWorld.x : story.car.position.x;
+        const dy = story.driverWorld ? story.driverWorld.y : 1.2;
+        const dz = story.driverWorld ? story.driverWorld.z : story.car.position.z;
+        camera.position.set(
+          story.car.position.x + fx * 1.55 + rx * 5.15,
+          story.car.position.y + 2.55,
+          story.car.position.z + fz * 1.55 + rz * 5.15
+        );
+        camera.lookAt(dx * 0.7 + story.car.position.x * 0.3, Math.max(1.45, dy * 0.78 + 0.28), dz * 0.7 + story.car.position.z * 0.3);
+      } else if (cutKind === "backseat" || storyPhase === "backseat") {
+        const s = story.car.scale.x || 1;
+        camera.position.set(
+          story.car.position.x + fx * 0.08 * s + rx * 0.42 * s,
+          story.car.position.y + 2.32 * s,
+          story.car.position.z + fz * 0.08 * s + rz * 0.42 * s
+        );
         camera.lookAt(
-          story.car.position.x * 0.55 + pos.x * 0.45,
-          Math.max(11.2, story.car.position.y * 0.55 + pos.y * 0.28 + 0.6),
-          story.car.position.z * 0.55 + pos.z * 0.45
+          story.car.position.x - fx * 0.5 * s + rx * -0.02 * s,
+          story.car.position.y + 0.9 * s,
+          story.car.position.z - fz * 0.5 * s + rz * -0.02 * s
+        );
+      } else if (choice === "bridge") {
+        camera.position.set(
+          story.bridge.position.x + 11.4,
+          12.4,
+          story.bridge.position.z - 14.6
+        );
+        camera.lookAt(
+          story.car.position.x * 0.55 + (story.bridge.position.x + 6.2) * 0.45,
+          11.4,
+          story.car.position.z * 0.55 + (story.bridge.position.z - 4.2) * 0.45
         );
       } else {
-        camera.position.set(story.car.position.x + 4.4, 2.15, story.car.position.z + 4.8);
-        camera.lookAt(story.car.position.x + 0.35, 1.12, story.car.position.z - 0.35);
+        const robberLook = new THREE.Vector3(
+          story.car.position.x - fx * 0.42,
+          story.car.position.y + 1.18,
+          story.car.position.z - fz * 0.42
+        );
+        if (story.robber) {
+          story.robber.updateMatrixWorld(true);
+          story.robber.getWorldPosition(robberLook);
+          robberLook.y += 0.62;
+        }
+        camera.position.set(
+          story.car.position.x - fx * 2.85 - rx * 1.55,
+          story.car.position.y + 2.92,
+          story.car.position.z - fz * 2.85 - rz * 1.55
+        );
+        camera.lookAt(
+          robberLook.x * 0.62 + story.car.position.x * 0.38,
+          robberLook.y + 0.02,
+          robberLook.z * 0.62 + story.car.position.z * 0.38
+        );
       }
       camera.up.set(0, 1, 0);
+    } else if (storyPhase === "drop" && story && story.car) {
+      const fx = -Math.sin(yaw);
+      const fz = -Math.cos(yaw);
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+      const tries = [
+        [pos.x - fx * 5.4 + rx * 3.15, pos.y + 0.85, pos.z - fz * 5.4 + rz * 3.15],
+        [pos.x - fx * 5.4 - rx * 3.15, pos.y + 0.85, pos.z - fz * 5.4 - rz * 3.15],
+        [pos.x - fx * 6.2 + rx * 2.4, pos.y + 1.25, pos.z - fz * 6.2 + rz * 2.4],
+        [pos.x - fx * 4.8, pos.y + 1.65, pos.z - fz * 4.8]
+      ];
+      let camX = tries[0][0];
+      let camY = tries[0][1];
+      let camZ = tries[0][2];
+      for (let i = 0; i < tries.length; i++) {
+        if (!cameraBlocked(tries[i][0], tries[i][1], tries[i][2])) {
+          camX = tries[i][0];
+          camY = tries[i][1];
+          camZ = tries[i][2];
+          break;
+        }
+      }
+      camera.position.set(camX, camY, camZ);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(
+        pos.x * 0.58 + story.car.position.x * 0.42,
+        pos.y - 1.35,
+        pos.z * 0.58 + story.car.position.z * 0.42
+      );
+    } else if (storyPhase === "tutorial1" && story && story.car) {
+      const aimX = storyAim ? storyAim.x : pos.x - Math.sin(yaw) * 22;
+      const aimY = storyAim ? storyAim.y : pos.y + 3.2;
+      const aimZ = storyAim ? storyAim.z : pos.z - Math.cos(yaw) * 22;
+      const ax = aimX - pos.x;
+      const az = aimZ - pos.z;
+      const al = Math.hypot(ax, az) || 1;
+      const fx = ax / al;
+      const fz = az / al;
+      const rx = -fz;
+      const rz = fx;
+      const tries = [
+        [pos.x - fx * 7.4 + rx * 1.55, pos.y + 1.15, pos.z - fz * 7.4 + rz * 1.55],
+        [pos.x - fx * 7.4 - rx * 1.55, pos.y + 1.15, pos.z - fz * 7.4 - rz * 1.55],
+        [pos.x - fx * 8.2 + rx * 2.15, pos.y + 1.45, pos.z - fz * 8.2 + rz * 2.15],
+        [pos.x - fx * 8.2 - rx * 2.15, pos.y + 1.45, pos.z - fz * 8.2 - rz * 2.15],
+        [pos.x - fx * 6.2, pos.y + 1.55, pos.z - fz * 6.2]
+      ];
+      let camX = tries[0][0];
+      let camY = tries[0][1];
+      let camZ = tries[0][2];
+      for (let i = 0; i < tries.length; i++) {
+        if (!cameraBlocked(tries[i][0], tries[i][1], tries[i][2])) {
+          camX = tries[i][0];
+          camY = tries[i][1];
+          camZ = tries[i][2];
+          break;
+        }
+      }
+      camera.position.set(camX, camY, camZ);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(aimX, aimY, aimZ);
+    } else if (storyPhase === "tutorial2" && story && story.car) {
+      const tx = story.car.position.x - pos.x;
+      const tz = story.car.position.z - pos.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      const fx = tx / tl;
+      const fz = tz / tl;
+      const sx = -fz;
+      const sz = fx;
+      const tries = [
+        [pos.x - fx * 6.4 + sx * 2.2, pos.y + 0.85, pos.z - fz * 6.4 + sz * 2.2],
+        [pos.x - fx * 6.4 - sx * 2.2, pos.y + 0.85, pos.z - fz * 6.4 - sz * 2.2],
+        [pos.x - fx * 5.2 + sx * 3.4, pos.y + 1.15, pos.z - fz * 5.2 + sz * 3.4],
+        [pos.x - fx * 5.2 - sx * 3.4, pos.y + 1.15, pos.z - fz * 5.2 - sz * 3.4],
+        [pos.x - fx * 7.2, pos.y + 1.6, pos.z - fz * 7.2]
+      ];
+      let camX = tries[0][0];
+      let camY = tries[0][1];
+      let camZ = tries[0][2];
+      for (let i = 0; i < tries.length; i++) {
+        if (!cameraBlocked(tries[i][0], tries[i][1], tries[i][2])) {
+          camX = tries[i][0];
+          camY = tries[i][1];
+          camZ = tries[i][2];
+          break;
+        }
+      }
+      camera.position.set(camX, camY, camZ);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(
+        pos.x * 0.42 + story.car.position.x * 0.58,
+        pos.y * 0.52 + story.car.position.y * 0.18 + 1.05,
+        pos.z * 0.42 + story.car.position.z * 0.58
+      );
+    } else if ((storyPhase === "roof" || storyPhase === "driver") && story && story.car) {
+      const fx = Math.sin(story.carYaw);
+      const fz = Math.cos(story.carYaw);
+      const rx = Math.cos(story.carYaw);
+      const rz = -Math.sin(story.carYaw);
+      if (storyPhase === "driver") {
+        const world = driverWorldPos();
+        camera.position.set(
+          story.car.position.x + fx * 3.15 + rx * 2.45,
+          story.car.position.y + 2.05,
+          story.car.position.z + fz * 3.15 + rz * 2.45
+        );
+        camera.lookAt(world.x, world.y - 0.02, world.z);
+      } else {
+        let side = 3.05;
+        let camX = story.car.position.x - fx * 2.85 + rx * side;
+        let camZ = story.car.position.z - fz * 2.85 + rz * side;
+        const camY = story.car.position.y + 2.48;
+        if (cameraBlocked(camX, camY, camZ)) {
+          side = -3.55;
+          camX = story.car.position.x - fx * 4.15 + rx * side;
+          camZ = story.car.position.z - fz * 4.15 + rz * side;
+        }
+        camera.position.set(camX, camY, camZ);
+        camera.lookAt(story.car.position.x - fx * 0.04, story.car.position.y + 1.18, story.car.position.z - fz * 0.04);
+      }
+      camera.up.set(0, 1, 0);
+    } else if (storyPhase === "pull" && story && story.car) {
+      const fx = Math.sin(story.carYaw);
+      const fz = Math.cos(story.carYaw);
+      const rx = Math.cos(story.carYaw);
+      const rz = -Math.sin(story.carYaw);
+      const tries = [
+        [story.car.position.x - fx * 11.2 - rx * 6.4, story.car.position.y + 5.4, story.car.position.z - fz * 11.2 - rz * 6.4],
+        [story.car.position.x - fx * 11.2 + rx * 6.4, story.car.position.y + 5.4, story.car.position.z - fz * 11.2 + rz * 6.4],
+        [story.car.position.x - fx * 9.4 - rx * 7.2, story.car.position.y + 6.1, story.car.position.z - fz * 9.4 - rz * 7.2],
+        [pos.x - fx * 6.2, pos.y + 1.1, pos.z - fz * 6.2]
+      ];
+      let camX = tries[0][0];
+      let camY = tries[0][1];
+      let camZ = tries[0][2];
+      for (let i = 0; i < tries.length; i++) {
+        if (!cameraBlocked(tries[i][0], tries[i][1], tries[i][2])) {
+          camX = tries[i][0];
+          camY = tries[i][1];
+          camZ = tries[i][2];
+          break;
+        }
+      }
+      camera.position.set(camX, camY, camZ);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(
+        pos.x * 0.46 + story.car.position.x * 0.54,
+        story.car.position.y + 3.15,
+        pos.z * 0.46 + story.car.position.z * 0.54
+      );
+    } else if (storyPhase === "choice" && driving && story && story.car) {
+      const fx = Math.sin(story.carYaw);
+      const fz = Math.cos(story.carYaw);
+      const rx = Math.cos(story.carYaw);
+      const rz = -Math.sin(story.carYaw);
+      camera.position.set(
+        story.car.position.x - fx * 4.85 + rx * 1.55,
+        story.car.position.y + 3.55,
+        story.car.position.z - fz * 4.85 + rz * 1.55
+      );
+      camera.up.set(0, 1, 0);
+      camera.lookAt(story.car.position.x - fx * 0.55, story.car.position.y + 0.92, story.car.position.z - fz * 0.55);
     } else if (driving && story && story.car) {
       const fx = Math.sin(story.carYaw);
       const fz = Math.cos(story.carYaw);
@@ -1918,7 +2183,7 @@ function boot(THREE) {
         sideX = -climbWall.nz;
         sideZ = climbWall.nx;
       }
-      const chasing = !!(story && story.car && story.car.visible && !driving && !climbing && !flipping && !zipping && !swinging && (storyPhase === "chase" || storyPhase === "tutorial2" || storyPhase === "swing" || storyPhase === "tutorial1"));
+      const chasing = !!(story && story.car && story.car.visible && !driving && !climbing && !flipping && !zipping && !swinging && (storyPhase === "chase" || storyPhase === "tutorial2" || storyPhase === "swing" || storyPhase === "drop" || storyPhase === "pull"));
       if (chasing) {
         const tx = story.car.position.x - pos.x;
         const tz = story.car.position.z - pos.z;
@@ -2040,6 +2305,12 @@ function boot(THREE) {
     }
     camera.updateMatrixWorld();
     poseHero();
+    holdRipRoof();
+    if (!photoCam && (cutKind === "rip" || storyPhase === "rip") && story && story.car) {
+      frameRipCamera();
+      camera.up.set(0, 1, 0);
+      camera.updateMatrixWorld();
+    }
   }
 
   function rayHitAabb(ox, oy, oz, dx, dy, dz, c, far) {
@@ -2122,6 +2393,14 @@ function boot(THREE) {
       const carHits = raycaster.intersectObject(story.car, true);
       if (carHits.length && (!aimHit || carHits[0].distance < aimHit.distance)) aimHit = carHits[0];
     }
+    if (story && story.driver && story.driver.visible) {
+      raycaster.set(new THREE.Vector3(ox, oy, oz), new THREE.Vector3(dx, dy, dz));
+      const driverHits = raycaster.intersectObject(story.driver, true);
+      if (driverHits.length && (!aimHit || driverHits[0].distance <= (aimHit.distance || 0) + 0.55)) {
+        aimHit = driverHits[0];
+        aimHit.driver = true;
+      }
+    }
     if (!aimHit && thirdPerson) {
       camera.getWorldDirection(_fwd);
       aimHit = raycastCity(camera.position.x, camera.position.y, camera.position.z, _fwd.x, _fwd.y, _fwd.z, WEB_RANGE + 8);
@@ -2129,7 +2408,7 @@ function boot(THREE) {
     const dist = aimHit ? aimHit.distance : Infinity;
     const valid = !!aimHit && dist >= MIN_ATTACH && dist <= WEB_RANGE;
     const far = !!aimHit && dist > WEB_RANGE;
-    const hideCross = driving || storyPhase === "choice" || storyPhase === "cutscene" || storyPhase === "done";
+    const hideCross = driving || storyPhase === "choice" || storyPhase === "cutscene" || storyPhase === "done" || storyPhase === "backseat" || storyPhase === "rip";
     crosshair.style.display = hideCross ? "none" : "";
     crosshair.classList.toggle("active", swinging);
     crosshair.classList.toggle("valid", valid && !swinging);
@@ -6533,6 +6812,123 @@ function boot(THREE) {
     j.rotation.z = z || 0;
   }
 
+  function frameRipCamera() {
+    if (!story || !story.car) return;
+    const fx = Math.sin(story.carYaw);
+    const fz = Math.cos(story.carYaw);
+    const rx = Math.cos(story.carYaw);
+    const rz = -Math.sin(story.carYaw);
+    const liftCam = Math.max(0, Math.min(1, (cutT - 0.7) / 0.7));
+    const flingCam = Math.max(0, Math.min(1, (cutT - 1.55) / 0.75));
+    const gripLook = new THREE.Vector3(
+      story.car.position.x - fx * 1.05,
+      story.car.position.y + 1.62 + liftCam * 0.55,
+      story.car.position.z - fz * 1.05
+    );
+    if (hero && hero.userData.wristL && hero.userData.wristR) {
+      const lw = wristWorld(-1);
+      const rw = wristWorld(1);
+      gripLook.set((lw.x + rw.x) * 0.5, (lw.y + rw.y) * 0.5 + 0.04, (lw.z + rw.z) * 0.5);
+    }
+    if (story.roofMesh) {
+      const roofWorld = new THREE.Vector3();
+      story.roofMesh.getWorldPosition(roofWorld);
+      gripLook.lerp(roofWorld, 0.28 + flingCam * 0.34);
+    }
+    camera.position.set(
+      story.car.position.x - fx * (3.55 - liftCam * 0.25) + rx * (2.05 - liftCam * 0.12),
+      story.car.position.y + 2.42 + liftCam * 0.38 + flingCam * 0.22,
+      story.car.position.z - fz * (3.55 - liftCam * 0.25) + rz * (2.05 - liftCam * 0.12)
+    );
+    camera.lookAt(gripLook.x, gripLook.y + 0.04, gripLook.z);
+  }
+
+  function holdRipRoof() {
+    if (!story || !story.car || !story.roofMesh) return;
+    if (!(storyPhase === "rip" || cutKind === "rip")) return;
+    if (cutT > 2.55) return;
+    const grab = Math.min(1, cutT / 0.7);
+    const lift = Math.max(0, Math.min(1, (cutT - 0.7) / 0.7));
+    const fling = Math.max(0, Math.min(1, (cutT - 1.55) / 0.85));
+    const restY = 1.292;
+    const restZ = -0.23;
+    const half = 0.83;
+    const frontZ = restZ + half;
+    story.roofMesh.visible = cutT < 2.52;
+    if (story.roofLip) story.roofLip.visible = cutT < 2.52;
+    const peel = grab * 0.42;
+    const peelY = restY + half * Math.sin(peel) * 0.35;
+    const peelZ = frontZ - half * Math.cos(peel);
+    let holdX = 0;
+    let holdY = restY;
+    let holdZ = restZ - half;
+    if (hero && story.car) {
+      poseHero();
+      hero.updateMatrixWorld(true);
+      const lw = wristWorld(-1);
+      const rw = wristWorld(1);
+      const hold = story.car.worldToLocal(new THREE.Vector3(
+        (lw.x + rw.x) * 0.5,
+        (lw.y + rw.y) * 0.5 - 0.02,
+        (lw.z + rw.z) * 0.5
+      ));
+      holdX = hold.x;
+      holdY = hold.y;
+      holdZ = hold.z;
+      story.ripHold = { x: holdX, y: holdY, z: holdZ };
+    } else if (story.ripHold) {
+      holdX = story.ripHold.x;
+      holdY = story.ripHold.y;
+      holdZ = story.ripHold.z;
+    }
+    const held = grab > 0.12;
+    const follow = held ? (lift > 0 || fling > 0 ? 1 : Math.min(1, (grab - 0.12) / 0.32)) : 0;
+    const pitch = held
+      ? (0.16 + grab * 0.1) * (1 - lift) * (1 - fling) + (0.28 + lift * 0.12) * lift * (1 - fling) + (0.22 + fling * 0.32) * fling
+      : peel * 0.55;
+    const gripEdge = new THREE.Vector3(0, -0.02, -half);
+    if (fling <= 0) {
+      story.roofMesh.rotation.set(
+        peel * (1 - follow) + pitch * follow,
+        0.08 * follow,
+        0
+      );
+      gripEdge.applyEuler(story.roofMesh.rotation);
+      const heldX = holdX - gripEdge.x;
+      const heldY = Math.max(restY - 0.02, holdY - gripEdge.y + 0.07);
+      const heldZ = holdZ - gripEdge.z;
+      story.roofMesh.position.set(
+        heldX * follow,
+        peelY * (1 - follow) + heldY * follow,
+        peelZ * (1 - follow) + heldZ * follow
+      );
+      story.ripRoof = {
+        x: story.roofMesh.position.x,
+        y: story.roofMesh.position.y,
+        z: story.roofMesh.position.z,
+        pitch: story.roofMesh.rotation.x
+      };
+    } else {
+      const start = story.ripRoof || { x: holdX, y: holdY, z: holdZ, pitch: pitch };
+      const release = Math.min(1, Math.max(0, (fling - 0.38) / 0.28));
+      story.roofMesh.rotation.set(start.pitch + fling * 0.42, 0.08 - fling * 0.18, fling * 0.08);
+      if (release < 1) {
+        gripEdge.set(0, -0.02, -half);
+        gripEdge.applyEuler(story.roofMesh.rotation);
+        story.roofMesh.position.set(holdX - gripEdge.x, holdY - gripEdge.y + 0.07, holdZ - gripEdge.z);
+      } else {
+        story.roofMesh.position.set(
+          start.x + fling * 0.28,
+          start.y + fling * 1.05,
+          start.z - fling * 0.55
+        );
+      }
+    }
+    if (story.roofLip) {
+      story.roofLip.visible = story.roofMesh.visible;
+    }
+  }
+
   function poseHero() {
     if (!hero || !hero.userData.joints) return;
     hero.visible = thirdPerson || driving;
@@ -6546,8 +6942,37 @@ function boot(THREE) {
     const names = ["pelvis", "waist", "chest", "neck", "head", "shoulderL", "shoulderR", "upperL", "upperR", "elbowL", "elbowR", "forearmL", "forearmR", "wristL", "wristR", "handL", "handR", "hipL", "hipR", "thighL", "thighR", "kneeL", "kneeR", "shinL", "shinR", "ankleL", "ankleR"];
     for (let i = 0; i < names.length; i++) setJoint(names[i], 0, 0, 0);
 
-    if (storyPhase === "cutscene" || storyPhase === "done") {
-      if (choice === "bridge") {
+    if (storyPhase === "cutscene" || storyPhase === "done" || storyPhase === "rip" || storyPhase === "backseat") {
+      if (cutKind === "rip" || storyPhase === "rip") {
+        const grab = Math.min(1, cutT / 0.7);
+        const lift = Math.max(0, Math.min(1, (cutT - 0.7) / 0.7));
+        const fling = Math.max(0, Math.min(1, (cutT - 1.55) / 0.85));
+        const reach = grab * (1 - lift) * (1 - fling);
+        const armsUp = lift * (1 - fling);
+        const throwBack = fling;
+        setJoint("shoulderL", -1.72 * reach - armsUp * 2.42 - throwBack * 2.18, 0.28 * reach + 0.2 * armsUp, 0.92 * reach + 0.7 * armsUp + throwBack * 0.18);
+        setJoint("shoulderR", -1.72 * reach - armsUp * 2.42 - throwBack * 2.18, -0.28 * reach - 0.2 * armsUp, -0.92 * reach - 0.7 * armsUp - throwBack * 0.18);
+        setJoint("upperL", -0.16 * reach - 0.08 * armsUp, 0.08 * reach, 0.14 * reach + 0.1 * armsUp);
+        setJoint("upperR", -0.16 * reach - 0.08 * armsUp, -0.08 * reach, -0.14 * reach - 0.1 * armsUp);
+        setJoint("elbowL", -0.36 * reach - 0.14 * armsUp - 0.06 * throwBack, 0.04, 0.1);
+        setJoint("elbowR", -0.36 * reach - 0.14 * armsUp - 0.06 * throwBack, -0.04, -0.1);
+        setJoint("wristL", -0.08 * reach - 0.03 * armsUp, 0.04, 0.05);
+        setJoint("wristR", -0.08 * reach - 0.03 * armsUp, -0.04, -0.05);
+        setJoint("handL", 0.22 * reach + 0.14 * armsUp, 0.04, 0.05);
+        setJoint("handR", 0.22 * reach + 0.14 * armsUp, -0.04, -0.05);
+        setJoint("chest", 0.46 * reach - 0.12 * armsUp - throwBack * 0.12, 0, 0);
+        setJoint("head", 0.28 * reach - armsUp * 0.18, 0, 0);
+        setJoint("hipL", -0.48 * reach - 0.12 * armsUp, 0, 0.16);
+        setJoint("hipR", -0.44 * reach - 0.1 * armsUp, 0, -0.16);
+        setJoint("kneeL", 0.68 * reach + 0.2 * armsUp, 0, 0);
+        setJoint("kneeR", 0.64 * reach + 0.18 * armsUp, 0, 0);
+        hero.rotation.y = story.carYaw;
+        hero.rotation.x = 0.28 * reach - armsUp * 0.08 - throwBack * 0.08;
+        hero.position.y -= 0.1 * reach;
+      } else if (cutKind === "backseat" || storyPhase === "backseat") {
+        setJoint("chest", 0.08, 0.12, 0);
+        setJoint("head", 0.18, 0.22, 0);
+      } else if (choice === "bridge") {
         setJoint("shoulderL", -2.15, 0.22, 0.18);
         setJoint("shoulderR", -2.05, -0.18, -0.16);
         setJoint("elbowL", -0.08, 0, 0);
@@ -6558,15 +6983,17 @@ function boot(THREE) {
         setJoint("kneeL", 0.28, 0, 0);
         setJoint("kneeR", 0.18, 0, 0);
       } else {
-        setJoint("chest", 0.12, 0.28, 0);
-        setJoint("shoulderL", -1.05, 0.28, 0.22);
-        setJoint("shoulderR", -1.35, -0.10, -0.12);
-        setJoint("elbowL", -0.55, 0, 0);
-        setJoint("elbowR", -0.22, 0, 0);
-        setJoint("hipL", -0.18, 0, 0.08);
-        setJoint("hipR", -0.08, 0, -0.06);
-        setJoint("kneeL", 0.22, 0, 0);
-        setJoint("kneeR", 0.16, 0, 0);
+        const shot = Math.min(1, cutT / 0.7);
+        setJoint("chest", 0.1, 0.42, 0);
+        setJoint("shoulderL", -1.55 - shot * 0.35, 0.22, 0.18);
+        setJoint("shoulderR", -1.72 - shot * 0.28, -0.16, -0.14);
+        setJoint("elbowL", -0.18, 0, 0);
+        setJoint("elbowR", -0.12, 0, 0);
+        setJoint("hipL", -0.12, 0, 0.08);
+        setJoint("hipR", -0.06, 0, -0.06);
+        setJoint("kneeL", 0.18, 0, 0);
+        setJoint("kneeR", 0.14, 0, 0);
+        hero.rotation.y = Math.atan2(-(story.car.position.x - pos.x), -(story.car.position.z - pos.z)) + Math.PI;
       }
     } else if (flipping) {
       const u = Math.min(1, flipT / FLIP_DUR);
@@ -6658,6 +7085,45 @@ function boot(THREE) {
       setJoint("kneeR", 0.55, 0, 0);
       hero.rotation.x = 0.28;
       hero.rotation.z = side * 0.12;
+    } else if (storyPhase === "roof" || storyPhase === "driver") {
+      const crouch = storyPhase === "roof" ? 1 : 0.35;
+      setJoint("chest", 0.72 * crouch, 0, 0);
+      setJoint("hipL", -1.42 * crouch, 0, 0.1);
+      setJoint("hipR", -1.32 * crouch, 0, -0.1);
+      setJoint("kneeL", 1.92 * crouch, 0, 0);
+      setJoint("kneeR", 1.82 * crouch, 0, 0);
+      hero.rotation.y = story.carYaw;
+      if (storyPhase === "roof") hero.position.y -= 0.34;
+      if (punchT > 0 && storyPhase === "roof") {
+        const u = 1 - punchT / 0.72;
+        const swing = Math.sin(Math.min(1, u * 1.05 + 0.18) * Math.PI);
+        setJoint("shoulderR", -1.05 - 0.7 * swing, -0.08, -0.22);
+        setJoint("elbowR", -0.28 - 0.22 * swing, 0, 0);
+        setJoint("shoulderL", -0.82, 0.18, 0.26);
+        setJoint("elbowL", -0.62, 0, 0);
+        setJoint("chest", 0.78 + 0.14 * swing, -0.1 * swing, 0.04);
+        setJoint("head", 0.36, 0, 0);
+        setJoint("hipL", -1.28, 0, 0.1);
+        setJoint("hipR", -1.18, 0, -0.1);
+        setJoint("kneeL", 1.72, 0, 0);
+        setJoint("kneeR", 1.62, 0, 0);
+        hero.rotation.x = 0.46 + 0.12 * swing;
+      } else if (storyPhase === "driver") {
+        setJoint("shoulderR", -1.72, -0.1, -0.16);
+        setJoint("elbowR", -0.1, 0, 0);
+        setJoint("shoulderL", -0.38, 0.14, 0.24);
+        setJoint("elbowL", -0.42, 0, 0);
+        setJoint("chest", 0.22, -0.18, 0);
+        setJoint("head", 0.12, -0.08, 0);
+        hero.rotation.x = 0.08;
+      } else {
+        setJoint("shoulderL", -0.72, 0.2, 0.36);
+        setJoint("shoulderR", -0.72, -0.2, -0.36);
+        setJoint("elbowL", -0.82, 0, 0);
+        setJoint("elbowR", -0.82, 0, 0);
+        setJoint("head", 0.28, 0, 0);
+        hero.rotation.x = 0.38;
+      }
     } else if (punchT > 0) {
       const u = 1 - punchT / 0.38;
       setJoint("shoulderR", -1.5 * Math.sin(u * Math.PI), -0.2, -0.2);
@@ -6732,10 +7198,49 @@ function boot(THREE) {
     body.position.y = 0.52;
     const rocker = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.12, 3.95), darkPaint);
     rocker.position.y = 0.28;
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.42, 1.72), paint);
-    cabin.position.set(0, 0.96, -0.22);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.06, 1.48), paint);
-    roof.position.set(0, 1.18, -0.26);
+    function matchBodyPaint(mesh) {
+      const geo = mesh.geometry;
+      const count = geo.attributes.position.count;
+      const colors = new Float32Array(count * 3);
+      const c = paint.color;
+      for (let i = 0; i < count; i++) {
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      mesh.material = storySolidMat.clone();
+      mesh.material.emissive = new THREE.Color(0x2a060c);
+      mesh.material.emissiveIntensity = 0.08;
+      mesh.userData.keepMaterial = true;
+      mesh.userData.baseMat = mesh.material;
+    }
+    const cabin = new THREE.Group();
+    const beltL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 1.72), paint);
+    beltL.position.set(-0.74, 0.86, -0.22);
+    const beltR = beltL.clone();
+    beltR.position.x = 0.74;
+    const pillarFL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.08), paint);
+    pillarFL.position.set(-0.7, 1.04, 0.52);
+    pillarFL.rotation.x = -0.42;
+    const pillarFR = pillarFL.clone();
+    pillarFR.position.x = 0.7;
+    const pillarBL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.4, 0.08), paint);
+    pillarBL.position.set(-0.7, 1.04, -0.98);
+    pillarBL.rotation.x = 0.28;
+    const pillarBR = pillarBL.clone();
+    pillarBR.position.x = 0.7;
+    const headerF = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.07, 0.08), paint);
+    headerF.position.set(0, 1.2, 0.54);
+    const headerB = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.07, 0.08), paint);
+    headerB.position.set(0, 1.2, -1.0);
+    const cabinRailL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 1.58), paint);
+    cabinRailL.position.set(-0.76, 1.2, -0.23);
+    const cabinRailR = cabinRailL.clone();
+    cabinRailR.position.x = 0.76;
+    cabin.add(beltL, beltR, pillarFL, pillarFR, pillarBL, pillarBR, headerF, headerB, cabinRailL, cabinRailR);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 1.66), paint);
+    roof.position.set(0, 1.292, -0.23);
     const hood = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.08, 1.72), paint);
     hood.position.set(0, 0.78, 1.22);
     hood.rotation.x = -0.10;
@@ -6766,18 +7271,22 @@ function boot(THREE) {
     fenderRL.position.z = -1.22;
     const fenderRR = fenderR.clone();
     fenderRR.position.z = -1.22;
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0e1c24, roughness: 0.05, metalness: 0.72, transparent: true, opacity: 0.55 });
-    const rearGlassMat = new THREE.MeshStandardMaterial({ color: 0x1a3038, roughness: 0.06, metalness: 0.5, transparent: true, opacity: 0.28 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x8ebfd0, roughness: 0.06, metalness: 0.18, transparent: true, opacity: 0.16 });
+    const rearGlassMat = new THREE.MeshStandardMaterial({ color: 0x7eafc4, roughness: 0.06, metalness: 0.18, transparent: true, opacity: 0.32 });
     const glass = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.34, 0.05), glassMat);
     glass.position.set(0, 0.98, 0.52);
     glass.rotation.x = -0.52;
+    glass.userData.keepMaterial = true;
     const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.32, 0.04), rearGlassMat);
     rearGlass.position.set(0, 1.04, -1.04);
     rearGlass.rotation.x = 0.34;
+    rearGlass.userData.keepMaterial = true;
     const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.32, 1.38), glassMat);
     sideL.position.set(-0.76, 1.04, -0.2);
+    sideL.userData.keepMaterial = true;
     const sideR = sideL.clone();
     sideR.position.x = 0.76;
+    sideR.userData.keepMaterial = true;
     const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.14, 0.14), darkPaint);
     bumper.position.set(0, 0.3, 2.12);
     const rearBumper = bumper.clone();
@@ -6810,39 +7319,208 @@ function boot(THREE) {
       rim.position.set(p[0], 0.36, p[1]);
       wheels.push(wheel, rim);
     });
-    car.add(body, rocker, cabin, roof, hood, nose, trunk, hatch, spoiler, spoilerL, spoilerR, exhaustL, exhaustR, fenderL, fenderR, fenderRL, fenderRR, glass, rearGlass, sideL, sideR, bumper, rearBumper, grille, plate, headL, headR, tailL, tailR, mirrorL, mirrorR, ...wheels);
+    car.add(body, rocker, hood, nose, trunk, hatch, spoiler, spoilerL, spoilerR, exhaustL, exhaustR, fenderL, fenderR, fenderRL, fenderRR, glass, rearGlass, sideL, sideR, bumper, rearBumper, grille, plate, headL, headR, tailL, tailR, mirrorL, mirrorR, ...wheels);
     bakeMeshColors(car);
     mergeGroupMeshes(car);
-    car.scale.setScalar(1.12);
+    car.scale.setScalar(1.28);
     car.visible = false;
     group.add(car);
-    const robber = new THREE.Group();
-    const cloth = new THREE.MeshStandardMaterial({ color: 0x2a241c, roughness: 0.74 });
-    const skin = new THREE.MeshStandardMaterial({ color: 0xc4a07a, roughness: 0.58 });
-    const robberBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.32, 5, 10), cloth);
-    robberBody.position.y = 0.4;
-    const robberHead = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), skin);
-    robberHead.position.y = 0.76;
-    const robberMask = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.07), new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.5 }));
-    robberMask.position.set(0, 0.78, 0.1);
-    const robberArmL = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.26, 4, 8), cloth);
-    robberArmL.position.set(-0.2, 0.42, 0.04);
-    robberArmL.rotation.z = 0.42;
-    robberArmL.rotation.x = -0.55;
-    const robberArmR = robberArmL.clone();
-    robberArmR.position.x = 0.2;
-    robberArmR.rotation.z = -0.42;
-    const robberLegL = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.26, 4, 8), new THREE.MeshStandardMaterial({ color: 0x1c2430, roughness: 0.7 }));
-    robberLegL.position.set(-0.08, 0.1, 0.08);
-    robberLegL.rotation.x = 1.15;
-    const robberLegR = robberLegL.clone();
-    robberLegR.position.x = 0.08;
-    robber.add(robberBody, robberHead, robberMask, robberArmL, robberArmR, robberLegL, robberLegR);
-    robber.scale.setScalar(0.88);
-    robber.position.set(0.18, 0.46, -0.28);
-    robber.rotation.y = Math.PI;
+    const cabinGroup = cabin;
+    cabin.traverse((obj) => {
+      if (obj.isMesh) matchBodyPaint(obj);
+    });
+    cabinGroup.visible = true;
+    car.add(cabinGroup);
+    const interior = new THREE.Group();
+    const seatMat = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.78 });
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.06, 2.35), new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.86 }));
+    floor.position.set(0, 0.62, -0.18);
+    const seatFL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.46), seatMat);
+    seatFL.position.set(-0.32, 0.74, 0.16);
+    const seatFR = seatFL.clone();
+    seatFR.position.x = 0.32;
+    const seatBackL = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.28, 0.1), seatMat);
+    seatBackL.position.set(-0.32, 0.88, -0.1);
+    const seatBackR = seatBackL.clone();
+    seatBackR.position.x = 0.32;
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.14, 0.52), seatMat);
+    bench.position.set(0, 0.74, -0.72);
+    const benchBack = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.38, 0.1), seatMat);
+    benchBack.position.set(0, 0.96, -0.98);
+    interior.add(floor, seatFL, seatFR, seatBackL, seatBackR, bench, benchBack);
+    interior.visible = true;
+    car.add(interior);
+    const roofGroup = new THREE.Group();
+    matchBodyPaint(roof);
+    const roofLip = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.042, 0.09), paint);
+    roofLip.position.set(0, -0.028, -0.82);
+    matchBodyPaint(roofLip);
+    const roofRailL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 1.68), paint);
+    roofRailL.position.set(-0.845, -0.018, 0);
+    matchBodyPaint(roofRailL);
+    const roofRailR = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 1.68), paint);
+    roofRailR.position.set(0.845, -0.018, 0);
+    matchBodyPaint(roofRailR);
+    const roofRailF = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.07, 0.07), paint);
+    roofRailF.position.set(0, -0.018, 0.82);
+    matchBodyPaint(roofRailF);
+    const roofRailB = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.07, 0.07), paint);
+    roofRailB.position.set(0, -0.018, -0.82);
+    matchBodyPaint(roofRailB);
+    const roofCrown = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.022, 1.34), paint);
+    roofCrown.position.set(0, 0.068, 0);
+    matchBodyPaint(roofCrown);
+    const roofUnder = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.02, 1.52), paint);
+    matchBodyPaint(roofUnder);
+    roofUnder.position.set(0, -0.062, 0);
+    const roofSkirtL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.09, 1.62), paint);
+    roofSkirtL.position.set(-0.86, -0.04, 0);
+    matchBodyPaint(roofSkirtL);
+    const roofSkirtR = roofSkirtL.clone();
+    roofSkirtR.position.x = 0.86;
+    matchBodyPaint(roofSkirtR);
+    roof.add(roofRailL, roofRailR, roofRailF, roofRailB, roofCrown, roofUnder, roofLip, roofSkirtL, roofSkirtR);
+    roofGroup.add(roof);
+    const roofGlow = new THREE.Group();
+    const roofRimMat = new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.0, depthWrite: false });
+    const rimF = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.012, 0.012), roofRimMat);
+    rimF.position.set(0, 1.358, 0.6);
+    const rimB = rimF.clone();
+    rimB.position.z = -1.06;
+    const rimL = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 1.66), roofRimMat);
+    rimL.position.set(-0.86, 1.358, -0.23);
+    const rimR = rimL.clone();
+    rimR.position.x = 0.86;
+    const roofWash = new THREE.Mesh(
+      new THREE.BoxGeometry(1.54, 0.006, 1.5),
+      new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.0, depthWrite: false })
+    );
+    roofWash.position.set(0, 1.354, -0.23);
+    roofGlow.add(rimF, rimB, rimL, rimR, roofWash);
+    roofGlow.visible = false;
+    roofGlow.userData.rimMat = roofRimMat;
+    roofGlow.userData.washMat = roofWash.material;
+    roofGroup.add(roofGlow);
+    roofGroup.visible = true;
+    car.add(roofGroup);
+    function makeCrook(jacket, pants, skinTone) {
+      const crook = new THREE.Group();
+      const cloth = new THREE.MeshStandardMaterial({ color: jacket, roughness: 0.74 });
+      const skinMat = new THREE.MeshStandardMaterial({ color: skinTone, roughness: 0.58 });
+      const maskMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.62 });
+      const crookBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.26, 5, 10), cloth);
+      crookBody.position.y = 0.4;
+      const crookShoulder = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 0.16), cloth);
+      crookShoulder.position.y = 0.56;
+      const crookNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.07, 8), maskMat);
+      crookNeck.position.y = 0.64;
+      const crookHead = new THREE.Mesh(new THREE.SphereGeometry(0.112, 14, 12), skinMat);
+      crookHead.position.y = 0.76;
+      const crookMask = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.062, 0.07), maskMat);
+      crookMask.position.set(0, 0.792, 0.086);
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xf4efe4 });
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), eyeMat);
+      eyeL.position.set(-0.036, 0.778, 0.104);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.036;
+      const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.01, 0.012), new THREE.MeshBasicMaterial({ color: 0x2a221c }));
+      mouth.position.set(0, 0.724, 0.112);
+      const crookArmL = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.22, 4, 8), cloth);
+      crookArmL.position.set(-0.2, 0.38, 0.1);
+      crookArmL.rotation.z = 0.22;
+      crookArmL.rotation.x = -0.95;
+      const crookArmR = crookArmL.clone();
+      crookArmR.position.x = 0.2;
+      crookArmR.rotation.z = -0.22;
+      const crookLegL = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.2, 4, 8), new THREE.MeshStandardMaterial({ color: pants, roughness: 0.7 }));
+      crookLegL.position.set(-0.08, 0.15, 0.18);
+      crookLegL.rotation.x = 1.28;
+      const crookLegR = crookLegL.clone();
+      crookLegR.position.x = 0.08;
+      crook.add(crookBody, crookShoulder, crookNeck, crookHead, crookMask, eyeL, eyeR, mouth, crookArmL, crookArmR, crookLegL, crookLegR);
+      crook.scale.setScalar(1);
+      return crook;
+    }
+    const driver = makeCrook(0xe07830, 0x1c2430, 0xe8c4a0);
+    driver.scale.setScalar(1.02);
+    driver.position.set(-0.32, 0.46, 0.14);
+    driver.rotation.y = 0.18;
+    driver.visible = false;
+    car.add(driver);
+    const robber = makeCrook(0x6a3a28, 0x1c2430, 0xc4a07a);
+    robber.scale.setScalar(1.08);
+    robber.position.set(0.28, 0.48, -0.68);
+    robber.rotation.y = 0.08;
     robber.visible = false;
     car.add(robber);
+    const bag = new THREE.Group();
+    const bagMat = new THREE.MeshBasicMaterial({ color: 0x7a4a22 });
+    const bagDark = new THREE.MeshBasicMaterial({ color: 0x3a220e });
+    const bagBody = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.26, 0.34), bagMat);
+    bagBody.position.y = 0.14;
+    const bagSideL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.32), bagDark);
+    bagSideL.position.set(-0.28, 0.15, 0);
+    const bagSideR = bagSideL.clone();
+    bagSideR.position.x = 0.28;
+    const bagLip = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.035, 0.38), bagDark);
+    bagLip.position.set(0, 0.28, 0);
+    const bagOpen = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.028, 0.24), new THREE.MeshBasicMaterial({ color: 0x1a1008 }));
+    bagOpen.position.set(0, 0.295, 0);
+    const bagFlap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.03, 0.22), bagDark);
+    bagFlap.position.set(0, 0.36, -0.16);
+    bagFlap.rotation.x = -0.85;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.018, 6, 12, Math.PI), bagDark);
+    handle.position.set(0, 0.32, 0);
+    handle.rotation.x = Math.PI / 2;
+    const cashMat = new THREE.MeshBasicMaterial({ color: 0x2fbf4a });
+    const cashBand = new THREE.MeshBasicMaterial({ color: 0xf4e6b4 });
+    const cashA = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.07, 0.09), cashMat);
+    cashA.position.set(-0.14, 0.345, 0.04);
+    const cashB = cashA.clone();
+    cashB.position.set(0.12, 0.35, -0.02);
+    cashB.rotation.y = 0.18;
+    const cashC = cashA.clone();
+    cashC.position.set(-0.02, 0.4, 0.05);
+    cashC.rotation.y = -0.12;
+    const cashD = cashA.clone();
+    cashD.position.set(0.02, 0.345, -0.06);
+    cashD.rotation.y = 0.28;
+    const bandA = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.02, 0.034), cashBand);
+    bandA.position.set(-0.14, 0.378, 0.04);
+    const bandB = bandA.clone();
+    bandB.position.set(0.12, 0.382, -0.02);
+    const bandC = bandA.clone();
+    bandC.position.set(-0.02, 0.432, 0.05);
+    const billMat = new THREE.MeshBasicMaterial({ color: 0xd8efb8 });
+    const billA = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.01, 0.058), billMat);
+    billA.position.set(0.1, 0.455, 0.07);
+    billA.rotation.set(-0.28, 0.18, 0.08);
+    const billB = billA.clone();
+    billB.position.set(-0.1, 0.458, -0.01);
+    billB.rotation.set(0.22, -0.24, -0.06);
+    const gemMat = new THREE.MeshStandardMaterial({ color: 0x3ad4ff, emissive: 0x19b6ff, emissiveIntensity: 1.45, roughness: 0.04, metalness: 0.58 });
+    const gemA = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), gemMat);
+    gemA.position.set(-0.06, 0.5, 0.08);
+    gemA.rotation.set(0.4, 0.3, 0.2);
+    const gemB = gemA.clone();
+    gemB.position.set(0.08, 0.492, 0.03);
+    gemB.rotation.set(-0.2, 0.6, 0.1);
+    const gemC = gemA.clone();
+    gemC.position.set(0.15, 0.486, -0.03);
+    gemC.rotation.set(0.5, -0.2, 0.35);
+    const gemD = gemA.clone();
+    gemD.position.set(-0.15, 0.488, 0.0);
+    gemD.rotation.set(-0.3, 0.15, -0.25);
+    const gemE = gemA.clone();
+    gemE.scale.setScalar(0.78);
+    gemE.position.set(0.01, 0.512, -0.02);
+    gemE.rotation.set(0.2, -0.4, 0.15);
+    bag.add(bagBody, bagSideL, bagSideR, bagLip, bagOpen, bagFlap, handle, cashA, cashB, cashC, cashD, bandA, bandB, bandC, billA, billB, gemA, gemB, gemC, gemD, gemE);
+    bag.scale.setScalar(1.12);
+    bag.position.set(-0.3, 0.62, -0.52);
+    bag.rotation.y = 0.12;
+    bag.visible = false;
+    car.add(bag);
     const beacon = new THREE.Mesh(
       new THREE.OctahedronGeometry(1.55, 0),
       new THREE.MeshBasicMaterial({ color: 0xff3b2a })
@@ -7223,11 +7901,11 @@ function boot(THREE) {
     riverTex.repeat.set(8, 8);
     textures.push(riverTex);
     const river = new THREE.Mesh(
-      new THREE.PlaneGeometry(280, 260),
+      new THREE.PlaneGeometry(196, 168),
       new THREE.MeshStandardMaterial({ map: riverTex, color: 0xd5e4ea, roughness: 0.12, metalness: 0.55, emissive: 0x071820, emissiveIntensity: 0.08 })
     );
     river.rotation.x = -Math.PI / 2;
-    river.position.set(-150, 0.08, 620);
+    river.position.set(-150, 0.08, 652);
     group.add(river);
     const police = [];
     for (let i = 0; i < 2; i++) {
@@ -7290,23 +7968,73 @@ function boot(THREE) {
     const webWrap = new THREE.Group();
     const wrapMat = new THREE.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0.92 });
     for (let i = 0; i < 9; i++) {
-      const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.55, 6), wrapMat);
+      const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.85, 6), wrapMat);
       strand.rotation.z = -0.7 + i * 0.18;
       strand.rotation.y = (i % 2 ? 0.35 : -0.28);
       strand.position.set((i - 4) * 0.08, (i % 3) * 0.06, 0);
       webWrap.add(strand);
     }
     for (let i = 0; i < 5; i++) {
-      const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.35, 6), wrapMat);
+      const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.65, 6), wrapMat);
       strand.rotation.x = 1.15;
       strand.rotation.z = -0.4 + i * 0.2;
       strand.position.set(0, 0.04 * i, (i - 2) * 0.08);
       webWrap.add(strand);
     }
     webWrap.visible = false;
+    const robberWrap = new THREE.Group();
+    const robberWrapMat = new THREE.MeshBasicMaterial({ color: 0xf7fcff });
+    function addWrapBand(radius, tube, y, tilt) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 7, 18), robberWrapMat);
+      band.rotation.x = Math.PI / 2 + (tilt || 0);
+      band.position.set(0, y, 0.02);
+      band.frustumCulled = false;
+      robberWrap.add(band);
+    }
+    function addWrapStrap(len, radius, x, y, z, rx, ry, rz) {
+      const strap = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 7), robberWrapMat);
+      strap.position.set(x, y, z);
+      strap.rotation.set(rx || 0, ry || 0, rz || 0);
+      strap.frustumCulled = false;
+      robberWrap.add(strap);
+    }
+    addWrapBand(0.168, 0.022, 0.3, 0.08);
+    addWrapBand(0.176, 0.02, 0.4, -0.1);
+    addWrapBand(0.17, 0.02, 0.5, 0.07);
+    addWrapStrap(0.46, 0.02, 0, 0.42, 0.12, 0.08, 0.04, 0.92);
+    addWrapStrap(0.46, 0.02, 0, 0.42, 0.12, -0.08, -0.04, -0.92);
+    addWrapStrap(0.38, 0.018, 0, 0.4, 0.13, 0.12, 0.02, 0.18);
+    addWrapStrap(0.38, 0.018, 0, 0.4, 0.13, -0.1, -0.02, -0.18);
+    addWrapStrap(0.28, 0.016, 0.16, 0.52, 0.08, 0.22, 0.1, 0.62);
+    addWrapStrap(0.28, 0.016, -0.16, 0.52, 0.08, 0.22, -0.1, -0.62);
+    addWrapStrap(0.22, 0.015, 0.18, 0.34, 0.1, 1.15, 0.2, 0.15);
+    addWrapStrap(0.22, 0.015, -0.18, 0.34, 0.1, 1.15, -0.2, -0.15);
+    addWrapStrap(0.34, 0.014, 0.02, 0.46, 0.14, 0.2, 0.4, 1.15);
+    addWrapStrap(0.34, 0.014, -0.02, 0.38, 0.14, -0.16, -0.35, -1.05);
+    addWrapStrap(0.26, 0.013, 0.0, 0.56, 0.1, 0.35, 0.1, 0.4);
+    const splat = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), robberWrapMat);
+    splat.scale.set(1.35, 0.72, 0.42);
+    splat.position.set(0, 0.43, 0.15);
+    splat.frustumCulled = false;
+    const cuffL = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.014, 6, 12), robberWrapMat);
+    cuffL.rotation.x = Math.PI / 2;
+    cuffL.position.set(-0.2, 0.28, 0.16);
+    cuffL.frustumCulled = false;
+    const cuffR = cuffL.clone();
+    cuffR.position.x = 0.2;
+    const pinL = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.18, 6), robberWrapMat);
+    pinL.position.set(-0.22, 0.18, 0.08);
+    pinL.rotation.z = 0.35;
+    pinL.frustumCulled = false;
+    const pinR = pinL.clone();
+    pinR.position.x = 0.22;
+    pinR.rotation.z = -0.35;
+    robberWrap.add(splat, cuffL, cuffR, pinL, pinR);
+    robberWrap.visible = false;
+    robber.add(robberWrap);
     scene.add(webA, webB, webC, webD, webE, webF, webWrap);
     return {
-      group, car, robber, warehouse, bridge, npcs, police, beacon, beam, webA, webB, webC, webD, webE, webF, webWrap,
+      group, car, robber, driver, bag, roof: roofGroup, roofMesh: roof, roofLip, roofGlow, cabin: cabinGroup, interior, warehouse, bridge, npcs, police, beacon, beam, webA, webB, webC, webD, webE, webF, webWrap, robberWrap,
       carPos: new THREE.Vector3(),
       carYaw: 0,
       carSpeed: 0,
@@ -7376,7 +8104,10 @@ function boot(THREE) {
     weapon = wheelPick;
     wheelOpen = false;
     document.getElementById("wheel").classList.remove("on");
-    if (storyPhase !== "tutorial1" && storyPhase !== "tutorial2" && storyPhase !== "choice") setFocus(false);
+    if (storyPhase !== "tutorial1" && storyPhase !== "tutorial2" && storyPhase !== "choice" && storyPhase !== "pull" && storyPhase !== "roof" && storyPhase !== "driver") setFocus(false);
+    if (storyPhase === "roof" && weapon === "fist") {
+      hidePrompt();
+    }
   }
 
   function chasePath() {
@@ -7401,6 +8132,7 @@ function boot(THREE) {
       }
       cleaned.push(p);
     }
+    cleaned.push([-164, 494], [-156, 506], [-152, 516], [-150, 530], [-150, 552]);
     if (story) story.path = cleaned;
     return cleaned;
   }
@@ -7422,72 +8154,481 @@ function boot(THREE) {
     return { x: last[0], z: last[1], i: path.length - 2, yaw: Math.atan2(last[0] - prev[0], last[1] - prev[1]) };
   }
 
+  function resetStoryActors() {
+    if (!story) return;
+    story.webA.visible = false;
+    story.webB.visible = false;
+    if (story.webC) story.webC.visible = false;
+    if (story.webD) story.webD.visible = false;
+    if (story.webE) story.webE.visible = false;
+    if (story.webF) story.webF.visible = false;
+    if (story.webWrap) story.webWrap.visible = false;
+    if (story.robberWrap) story.robberWrap.visible = false;
+    for (let i = 0; i < story.police.length; i++) story.police[i].visible = false;
+    if (story.roof) {
+      story.roof.visible = true;
+      story.roof.position.set(0, 0, 0);
+      story.roof.rotation.set(0, 0, 0);
+    }
+    if (story.roofMesh) {
+      story.roofMesh.visible = true;
+      story.roofMesh.position.set(0, 1.292, -0.23);
+      story.roofMesh.rotation.set(0, 0, 0);
+    }
+    if (story.roofLip) {
+      story.roofLip.visible = true;
+      story.roofLip.position.set(0, -0.028, -0.82);
+      story.roofLip.rotation.set(0, 0, 0);
+    }
+    if (story.roofGlow) {
+      story.roofGlow.visible = false;
+      if (story.roofGlow.userData.rimMat) story.roofGlow.userData.rimMat.opacity = 0;
+      if (story.roofGlow.userData.washMat) story.roofGlow.userData.washMat.opacity = 0;
+    }
+    if (story.cabin) story.cabin.visible = true;
+    if (story.interior) story.interior.visible = true;
+    if (story.driver) {
+      if (story.driver.parent !== story.car) story.car.add(story.driver);
+      story.driver.visible = false;
+      story.driver.rotation.set(0, 0.18, 0);
+      fitStoryDriver(false);
+    }
+    if (story.robber) {
+      if (story.robber.parent !== story.car) story.car.add(story.robber);
+      story.robber.visible = false;
+      story.robber.position.set(0.28, 0.48, -0.68);
+      story.robber.rotation.set(0, 0.08, 0);
+      story.robber.scale.setScalar(1.08);
+    }
+    if (story.bag) {
+      story.bag.visible = false;
+      story.bag.position.set(-0.26, 0.58, -0.52);
+      story.bag.rotation.set(0, 0.18, 0);
+      story.bag.scale.setScalar(1.12);
+    }
+    story.driverWorld = null;
+    story.car.rotation.x = 0;
+    story.car.rotation.z = 0;
+  }
+
+  function lookAtPoint(x, y, z) {
+    const dx = x - pos.x;
+    const dy = y - pos.y;
+    const dz = z - pos.z;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    pitch = Math.asin(clamp(dy / len, -1, 1));
+    yaw = Math.atan2(-dx, -dz);
+  }
+
+  function facadeAim(c) {
+    const cx = (c.minX + c.maxX) * 0.5;
+    const cz = (c.minZ + c.maxZ) * 0.5;
+    const dx = pos.x - cx;
+    const dz = pos.z - cz;
+    let x = cx;
+    let z = cz;
+    if (Math.abs(dx) > Math.abs(dz)) x = dx > 0 ? c.maxX - 0.08 : c.minX + 0.08;
+    else z = dz > 0 ? c.maxZ - 0.08 : c.minZ + 0.08;
+    const introAim = storyPhase === "drop" || storyPhase === "tutorial1";
+    const y = introAim
+      ? Math.min(c.h - 2.4, Math.max(11.2, Math.min(13.6, pos.y - 12.2)))
+      : Math.min(c.h - 2.2, Math.max(16, pos.y + 3.4));
+    return { x, y, z, h: c.h };
+  }
+
+  function findIdealSwing() {
+    let fx = -Math.sin(yaw);
+    let fz = -Math.cos(yaw);
+    const introAim = !!(story && story.car && (storyPhase === "drop" || storyPhase === "tutorial1"));
+    if (introAim) {
+      const tx = story.car.position.x - pos.x;
+      const tz = story.car.position.z - pos.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      fx = tx / tl;
+      fz = tz / tl;
+    }
+    let best = null;
+    let bestScore = -Infinity;
+    const near = nearbyColliders(pos.x, pos.z, 92);
+    for (let i = 0; i < near.length; i++) {
+      const c = near[i];
+      if (c.h < 16) continue;
+      const aim = facadeAim(c);
+      const dx = aim.x - pos.x;
+      const dz = aim.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 10 || d > 78) continue;
+      const facing = (dx * fx + dz * fz) / d;
+      const score = facing * (introAim ? 42 : 18) + c.h * 0.1 - Math.abs(d - 30) * 0.16 + (facing > 0.15 ? 8 : 0);
+      if (introAim && facing < 0.55) continue;
+      if (score > bestScore) {
+        bestScore = score;
+        best = aim;
+      }
+    }
+    if (!best && introAim) {
+      for (let i = 0; i < near.length; i++) {
+        const c = near[i];
+        if (c.h < 16) continue;
+        const aim = facadeAim(c);
+        const dx = aim.x - pos.x;
+        const dz = aim.z - pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 10 || d > 78) continue;
+        const facing = (dx * fx + dz * fz) / d;
+        if (facing < 0.22) continue;
+        const score = facing * 28 + c.h * 0.08 - Math.abs(d - 30) * 0.12;
+        if (score > bestScore) {
+          bestScore = score;
+          best = aim;
+        }
+      }
+    }
+    if (!best) {
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (c.h < 18) continue;
+        const aim = facadeAim(c);
+        const d = Math.hypot(aim.x - pos.x, aim.z - pos.z);
+        if (d < 12 || d > 90) continue;
+        const score = c.h - d * 0.2;
+        if (score > bestScore) {
+          bestScore = score;
+          best = aim;
+        }
+      }
+    }
+    return best;
+  }
+
+  function stickStoryToCar() {
+    if (!story || !story.car) return;
+    const fx = Math.sin(story.carYaw);
+    const fz = Math.cos(story.carYaw);
+    const rx = Math.cos(story.carYaw);
+    const rz = -Math.sin(story.carYaw);
+    const carScale = story.car.scale.x || 1;
+    if (storyPhase === "driver") {
+      pos.x = story.car.position.x - fx * 1.22 * carScale + rx * 0.78 * carScale;
+      pos.z = story.car.position.z - fz * 1.22 * carScale + rz * 0.78 * carScale;
+      pos.y = story.car.position.y + 1.18 * carScale + EYE;
+    } else if (storyPhase === "rip") {
+      pos.x = story.car.position.x - fx * 1.12 * carScale + rx * 0.02 * carScale;
+      pos.z = story.car.position.z - fz * 1.12 * carScale + rz * 0.02 * carScale;
+      pos.y = story.car.position.y + 0.98 * carScale + EYE;
+    } else {
+      pos.x = story.car.position.x - fx * 0.22 * carScale;
+      pos.z = story.car.position.z - fz * 0.22 * carScale;
+      pos.y = story.car.position.y + 1.255 * carScale + EYE;
+    }
+    vel.set(0, 0, 0);
+    grounded = true;
+    swinging = false;
+    zipping = false;
+  }
+
+  function pushStoryOutOfBuildings(pad) {
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      if (pos.y > c.h + 1.6) continue;
+      if (pos.x > c.minX - pad && pos.x < c.maxX + pad && pos.z > c.minZ - pad && pos.z < c.maxZ + pad) {
+        const cx = (c.minX + c.maxX) * 0.5;
+        const cz = (c.minZ + c.maxZ) * 0.5;
+        const dx = pos.x - cx;
+        const dz = pos.z - cz;
+        const len = Math.hypot(dx, dz) || 1;
+        pos.x += (dx / len) * (pad + 0.85);
+        pos.z += (dz / len) * (pad + 0.85);
+      }
+    }
+  }
+
+  function holdFlipSwing() {
+    if (!story || !story.car) return;
+    climbing = false;
+    grounded = false;
+    pushStoryOutOfBuildings(2.4);
+    const path = chasePath();
+    let best = path[0];
+    let bestD = Infinity;
+    for (let i = 0; i < path.length; i++) {
+      const d = Math.hypot(pos.x - path[i][0], pos.z - path[i][1]);
+      if (d < bestD) { bestD = d; best = path[i]; }
+    }
+    if (bestD > 7) {
+      pos.x += (best[0] - pos.x) * 0.22;
+      pos.z += (best[1] - pos.z) * 0.22;
+    }
+    if (pos.y < 16.4) pos.y = 16.4;
+    if (pos.y > 24.5) pos.y = 24.5;
+    if (!swinging) {
+      swinging = true;
+      const tx = story.car.position.x - pos.x;
+      const tz = story.car.position.z - pos.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      anchor.set(pos.x - (tx / tl) * 7, pos.y + 16, pos.z - (tz / tl) * 7);
+      ropeLen = Math.hypot(anchor.x - pos.x, anchor.y - pos.y, anchor.z - pos.z);
+      webGrow = 1;
+    }
+    if (vel.y < -1.4) vel.y = -1.4;
+    if (vel.y > 1.2) vel.y = 1.2;
+    const tx = story.car.position.x - pos.x;
+    const tz = story.car.position.z - pos.z;
+    const tl = Math.hypot(tx, tz) || 1;
+    if (Math.hypot(vel.x, vel.z) < 8) {
+      vel.x = (tx / tl) * 10;
+      vel.z = (tz / tl) * 10;
+    }
+  }
+
+  function holdPullSwing() {
+    if (!story || !story.car) return;
+    const fx = Math.sin(story.carYaw);
+    const fz = Math.cos(story.carYaw);
+    const rx = Math.cos(story.carYaw);
+    const rz = -Math.sin(story.carYaw);
+    const hangX = story.car.position.x - fx * 7.4 + rx * 3.6;
+    const hangZ = story.car.position.z - fz * 7.4 + rz * 3.6;
+    const hangY = story.car.position.y + 7.15;
+    if (!storyBeat.pullPlaced) {
+      pos.set(hangX, hangY, hangZ);
+      storyBeat.pullPlaced = true;
+    } else {
+      pos.x += (hangX - pos.x) * 0.22;
+      pos.z += (hangZ - pos.z) * 0.22;
+      pos.y += (hangY - pos.y) * 0.28;
+    }
+    grounded = false;
+    swinging = true;
+    anchor.set(hangX - fx * 2.2 - rx * 1.4, hangY + 15.8, hangZ - fz * 2.2 - rz * 1.4);
+    ropeLen = Math.hypot(anchor.x - pos.x, anchor.y - pos.y, anchor.z - pos.z);
+    webGrow = 1;
+    wristSide = 1;
+    vel.set(fx * 2.4, -0.15, fz * 2.4);
+  }
+
+  function fitStoryDriver(openCabin) {
+    if (!story || !story.driver) return;
+    if (openCabin) {
+      story.driver.scale.setScalar(1.16);
+      story.driver.position.set(-0.32, 0.48, 0.12);
+    } else {
+      story.driver.scale.setScalar(1.02);
+      story.driver.position.set(-0.32, 0.46, 0.14);
+    }
+  }
+
+  function driverWorldPos() {
+    const v = new THREE.Vector3();
+    if (story && story.driver) {
+      story.driver.updateMatrixWorld(true);
+      story.driver.getWorldPosition(v);
+      v.y += 0.52 * (story.driver.scale.y || 1);
+    }
+    return v;
+  }
+
   function beginStory() {
-    storyPhase = "tutorial1";
+    storyPhase = "drop";
     storyDist = 0;
     driving = false;
     choice = "";
-    storyBeat = { swingPrompt: true, swung: false, flipPrompt: false, chased: false, caught: false };
-    if (story) {
-      story.webA.visible = false;
-      story.webB.visible = false;
-      if (story.webC) story.webC.visible = false;
-      if (story.webD) story.webD.visible = false;
-      if (story.webE) story.webE.visible = false;
-      if (story.webF) story.webF.visible = false;
-      if (story.webWrap) story.webWrap.visible = false;
-      for (let i = 0; i < story.police.length; i++) story.police[i].visible = false;
-    }
+    dropT = 0;
+    cutKind = "";
+    introSwing = true;
+    roofPulse = 0;
+    weapon = "web";
+    wheelPick = "web";
+    storyBeat = {
+      drop: false, swingPrompt: false, swung: false, flipPrompt: false, pullPrompt: false, pullPlaced: false,
+      roofPrompt: false, ripped: false, driverPrompt: false, driverOut: false, boarded: false,
+      backseat: false, caught: false, roofHits: 0
+    };
+    resetStoryActors();
     document.getElementById("choice").hidden = true;
     document.getElementById("story-end").hidden = true;
     document.getElementById("chase-hud").hidden = true;
     story.path = null;
     const path = chasePath();
-    const start = pointAlongPath(path, 118);
-    const ahead = pointAlongPath(path, 146);
+    const start = pointAlongPath(path, 1088);
+    const ahead = pointAlongPath(path, 1136);
     thirdPerson = true;
     hero.visible = true;
     storySpawnX = start.x;
     storySpawnZ = start.z;
-    pos.set(start.x, groundHeight(start.x, start.z) + EYE, start.z);
+    const dirx = ahead.x - start.x;
+    const dirz = ahead.z - start.z;
+    const dirl = Math.hypot(dirx, dirz) || 1;
+    pos.set(start.x, 27.2, start.z);
+    vel.set((dirx / dirl) * 7.6, -1.05, (dirz / dirl) * 7.6);
+    yaw = Math.atan2(-dirx, -dirz);
+    pitch = -0.22;
+    grounded = false;
+    swinging = true;
+    introSwing = true;
+    anchor.set(start.x - (dirx / dirl) * 10, 42.5, start.z - (dirz / dirl) * 10);
+    ropeLen = Math.hypot(anchor.x - pos.x, anchor.y - pos.y, anchor.z - pos.z);
+    webGrow = 1;
+    swingAge = 0.2;
     setCourseVisible(false);
-    vel.set(0, 0, 0);
-    yaw = Math.atan2(-(ahead.x - start.x), -(ahead.z - start.z));
-    pitch = -0.06;
-    grounded = true;
     spawnChaseCar(true);
-    setFocus(true);
-    showPrompt("Hold Left Click to swing.");
+    storyAim = findIdealSwing();
+    setFocus(false);
+    hidePrompt();
   }
 
   function updateStory(dt) {
     if (gameMode !== "story" || storyPhase === "off" || storyPhase === "done") return;
     storyDist += Math.hypot(vel.x, vel.z) * dt;
-    if (storyPhase === "tutorial1" && !storyBeat.swung && (swinging || storyDist > 10)) {
-      storyBeat.swung = true;
-      storyPhase = "swing";
-      setFocus(false);
-      hidePrompt();
-    }
     const traveled = Math.max(storyDist, Math.hypot(pos.x - storySpawnX, pos.z - storySpawnZ));
+    if (storyPhase === "drop" || storyPhase === "tutorial1") {
+      if (pos.y > 28.4) pos.y = 28.4;
+      if (vel.y > -0.75) vel.y = -0.75;
+      if (vel.y < -2.2) vel.y = -2.2;
+      if (pos.y < 16.2) {
+        pos.y = 16.2;
+        if (vel.y < 0) vel.y = -0.45;
+      }
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (pos.y > c.h + 1.2) continue;
+        if (pos.x > c.minX - 1.8 && pos.x < c.maxX + 1.8 && pos.z > c.minZ - 1.8 && pos.z < c.maxZ + 1.8) {
+          const cx = (c.minX + c.maxX) * 0.5;
+          const cz = (c.minZ + c.maxZ) * 0.5;
+          const dx = pos.x - cx;
+          const dz = pos.z - cz;
+          const len = Math.hypot(dx, dz) || 1;
+          pos.x += (dx / len) * 0.55;
+          pos.z += (dz / len) * 0.55;
+        }
+      }
+    }
+    if (storyPhase === "drop") {
+      dropT += dt;
+      if (!storyAim) storyAim = findIdealSwing();
+      if (!storyBeat.swingPrompt && dropT > 1.15) {
+        storyBeat.swingPrompt = true;
+        storyBeat.drop = true;
+        storyPhase = "tutorial1";
+        const aim = findIdealSwing();
+        storyAim = aim;
+        if (aim) lookAtPoint(aim.x, aim.y, aim.z);
+        applyLook();
+        updateAim();
+        setFocus(true);
+        showPrompt("Aim the crosshair and hold the mouse to swing.");
+      }
+    }
+    if (storyPhase === "tutorial1") {
+      if (pos.y < 15.4) {
+        pos.y = 15.4;
+        if (vel.y < -1.2) vel.y = -1.2;
+      }
+      const playerHold = webMouse || webTouch || forceWeb;
+      if (playerHold && !storyBeat.swung) {
+        introSwing = false;
+        if (swinging) releaseWeb(0);
+        webLatched = false;
+        applyLook();
+        updateAim();
+        if (tryAttach()) {
+          storyBeat.swung = true;
+          storyPhase = "swing";
+          setFocus(false);
+          hidePrompt();
+        }
+      }
+    }
     if (storyPhase === "swing" && !storyBeat.flipPrompt && (traveled > 16 || (!swinging && storyBeat.swung && traveled > 6))) {
       storyBeat.flipPrompt = true;
       storyPhase = "tutorial2";
+      holdFlipSwing();
       setFocus(true);
       showPrompt("Press E to flip and chase the car!");
     }
-    if (story.car.visible && !driving && storyPhase !== "cutscene" && storyPhase !== "choice" && storyPhase !== "drive" && storyPhase !== "done") updateChaseCar(dt);
-    if (!driving && storyPhase !== "cutscene" && storyPhase !== "done" && storyPhase !== "choice") {
+    if (storyPhase === "tutorial2") holdFlipSwing();
+    const onBridgeDeck = !!(story.bridge
+      && story.car.position.z > story.bridge.position.z - 82
+      && story.car.position.y > 7.2
+      && Math.abs(story.car.position.x - story.bridge.position.x) < 12);
+    const playerCar = Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z);
+    if (storyPhase === "chase" && !storyBeat.pullPrompt && onBridgeDeck && playerCar < 42) {
+      storyBeat.pullPrompt = true;
+      storyPhase = "pull";
+      if (story.bridge) {
+        story.car.position.x = story.bridge.position.x;
+        story.car.position.z = Math.max(story.car.position.z, story.bridge.position.z - 64);
+        story.car.position.y = 8.7;
+        story.carYaw = 0;
+        story.car.rotation.set(0, 0, 0);
+        story.carSpeed = 0;
+      }
+      holdPullSwing();
+      setFocus(true);
+      lookAtPoint(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
+      showPrompt("Right click / two-finger trackpad press to pull yourself to the getaway car.");
+    }
+    if (storyPhase === "pull" && !storyBeat.caught && !zipping) {
+      holdPullSwing();
+    }
+    if (storyBeat.ripped && storyPhase !== "rip") {
+      if (story.roof) story.roof.visible = false;
+      if (story.cabin) story.cabin.visible = false;
+      if (story.driver && story.driver.visible && story.driver.parent === story.car) fitStoryDriver(true);
+    } else if (story.driver && story.driver.visible && story.driver.parent === story.car && story.roof && story.roof.visible) {
+      fitStoryDriver(false);
+    }
+    if (storyPhase === "roof" || storyPhase === "driver" || storyPhase === "rip") stickStoryToCar();
+    if (storyPhase === "roof") {
+      roofPulse += dt * 6;
+      if (story.roofGlow) {
+        story.roofGlow.visible = true;
+        const pulse = 0.5 + 0.5 * Math.sin(roofPulse);
+        const rimOpacity = 0.42 + pulse * 0.28;
+        if (story.roofGlow.userData.rimMat) {
+          story.roofGlow.userData.rimMat.opacity = rimOpacity;
+          story.roofGlow.userData.rimMat.color.setHex(pulse > 0.5 ? 0xffd36a : 0xffb43a);
+        }
+        if (story.roofGlow.userData.washMat) story.roofGlow.userData.washMat.opacity = 0;
+        story.roofGlow.traverse((obj) => {
+          if (obj.isMesh && obj.material && obj.material.transparent && obj.material !== story.roofGlow.userData.washMat) {
+            obj.material.opacity = rimOpacity;
+          }
+        });
+      }
+      if (story.roofMesh && story.roofMesh.userData.baseMat) {
+        story.roofMesh.material = story.roofMesh.userData.baseMat;
+        if (story.roofMesh.material.emissive) {
+          story.roofMesh.material.emissive.setHex(0x6a1420);
+          story.roofMesh.material.emissiveIntensity = 0.16 + Math.sin(roofPulse) * 0.08;
+        }
+      }
+    } else {
+      if (story.roofGlow) {
+        story.roofGlow.visible = false;
+        if (story.roofGlow.userData.rimMat) story.roofGlow.userData.rimMat.opacity = 0;
+        if (story.roofGlow.userData.washMat) story.roofGlow.userData.washMat.opacity = 0;
+      }
+      if (story.roofMesh && story.roofMesh.userData.baseMat) {
+        story.roofMesh.material = story.roofMesh.userData.baseMat;
+        if (story.roofMesh.material.emissive) {
+          story.roofMesh.material.emissive.setHex(0x2a060c);
+          story.roofMesh.material.emissiveIntensity = 0.08;
+        }
+      }
+    }
+    if (story.car.visible && !driving && storyPhase !== "cutscene" && storyPhase !== "choice" && storyPhase !== "drive" && storyPhase !== "done" && storyPhase !== "backseat") updateChaseCar(dt);
+    if (!driving && storyPhase !== "cutscene" && storyPhase !== "done" && storyPhase !== "choice" && storyPhase !== "backseat" && storyPhase !== "rip") {
       thirdPerson = true;
       hero.visible = true;
-      if (grounded && !swinging && !zipping && !flipping) keepStoryOnAvenue();
+      if (grounded && !swinging && !zipping && !flipping && storyPhase !== "roof" && storyPhase !== "driver" && storyPhase !== "drop") keepStoryOnAvenue();
     }
     if (storyPhase === "drive") updateDrive(dt);
-    if (storyPhase === "cutscene") updateCutscene(dt);
+    if (storyPhase === "cutscene" || storyPhase === "rip" || storyPhase === "backseat") updateCutscene(dt);
     updateWaypoint();
     updateChaseHud();
     if (story.beacon) {
-      const showMark = story.car.visible && !driving && storyPhase !== "cutscene" && storyPhase !== "done" && storyPhase !== "choice";
+      const showMark = story.car.visible && !driving && storyPhase !== "cutscene" && storyPhase !== "done" && storyPhase !== "choice" && storyPhase !== "roof" && storyPhase !== "driver" && storyPhase !== "rip" && storyPhase !== "backseat" && storyPhase !== "pull";
       story.beacon.visible = showMark;
       if (story.beam) story.beam.visible = showMark;
       story.beacon.rotation.y += dt * 2.4;
@@ -7524,12 +8665,20 @@ function boot(THREE) {
 
   function spawnChaseCar(ahead) {
     const path = chasePath();
-    const spot = pointAlongPath(path, ahead ? 142 : 156);
+    const spot = pointAlongPath(path, ahead ? 1100 : 1160);
     story.car.position.set(spot.x, 0, spot.z);
     story.carYaw = spot.yaw;
     story.car.rotation.y = story.carYaw;
     story.car.visible = true;
-    story.robber.visible = true;
+    story.robber.visible = false;
+    if (story.driver) {
+      story.driver.visible = true;
+      fitStoryDriver(false);
+    }
+    if (story.bag) story.bag.visible = false;
+    if (story.roof) story.roof.visible = true;
+    if (story.cabin) story.cabin.visible = true;
+    if (story.interior) story.interior.visible = true;
     story.beacon.visible = true;
     if (story.beam) story.beam.visible = true;
     story.pathIndex = spot.i;
@@ -7538,54 +8687,193 @@ function boot(THREE) {
 
   function updateChaseCar(dt) {
     if (driving) return;
+    if (storyPhase === "roof" || storyPhase === "rip" || storyPhase === "driver" || storyPhase === "pull" && storyBeat.caught) {
+      story.carSpeed = 0;
+      return;
+    }
     const pts = chasePath();
     let i = story.pathIndex;
     if (i >= pts.length - 1) i = pts.length - 2;
-    const a = pts[i];
+    if (i < 0) i = 0;
     const b = pts[Math.min(pts.length - 1, i + 1)];
     const dx = b[0] - story.car.position.x;
     const dz = b[1] - story.car.position.z;
-    if (Math.hypot(dx, dz) < 5 && i < pts.length - 2) story.pathIndex++;
-    const yawTo = Math.atan2(b[0] - a[0], b[1] - a[1]);
+    if (Math.hypot(dx, dz) < 6 && i < pts.length - 2) story.pathIndex++;
+    const yawTo = Math.atan2(dx, dz);
     story.carYaw = yawTo;
     story.car.rotation.y = yawTo;
     const playerDist = Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z);
-    let speed = storyPhase === "chase" ? 15 : 12;
-    if (playerDist > 90) speed *= 0.45;
-    if (storyPhase !== "chase" && playerDist < 30) speed = Math.max(speed, 17);
-    if (storyPhase === "chase" && playerDist < 18) speed *= 0.7;
-    if (story.pathIndex >= pts.length - 3) speed *= 0.35;
+    const atBridge = story.bridge && Math.hypot(story.car.position.x - story.bridge.position.x, story.car.position.z - story.bridge.position.z) < 118;
+    const atEnd = story.pathIndex >= pts.length - 3 || Math.hypot(dx, dz) < 8 && i >= pts.length - 2;
+    const earlyStory = storyPhase === "drop" || storyPhase === "tutorial1" || storyPhase === "swing" || storyPhase === "tutorial2";
+    let speed = storyPhase === "chase" || storyPhase === "pull" ? 16 : 13;
+    if (playerDist > 90) speed *= 0.42;
+    if (earlyStory && playerDist > 22) speed = 0;
+    if (earlyStory && playerDist < 16) speed = Math.max(speed, 12);
+    if (storyPhase !== "chase" && storyPhase !== "pull" && !earlyStory && playerDist < 30) speed = Math.max(speed, 17);
+    if ((storyPhase === "chase" || storyPhase === "pull") && playerDist < 18) speed *= 0.7;
+    if (storyPhase === "pull") speed *= 0.35;
+    const onOpenDeck = story.bridge && story.car.position.z > story.bridge.position.z - 82 && story.car.position.y > 7.2;
+    if ((atBridge || atEnd) && onOpenDeck) speed = playerDist > 42 ? 0 : Math.min(speed, 4.5);
+    if (atEnd && Math.hypot(dx, dz) < 4) speed = 0;
     story.carSpeed = speed;
     story.car.position.x += Math.sin(yawTo) * speed * dt;
     story.car.position.z += Math.cos(yawTo) * speed * dt;
-    story.car.position.y = 0;
-    const near = Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z) < 16 && pos.y < 18;
-    if (near && storyPhase === "chase") takeCar();
+    const onDeck = Math.abs(story.car.position.x - story.bridge.position.x) < 12.4
+      && story.car.position.z > story.bridge.position.z - 118
+      && story.car.position.z < story.bridge.position.z + 118;
+    if (onDeck) {
+      const along = Math.abs(story.car.position.z - (story.bridge.position.z - 98));
+      story.car.position.y = 8.7 * clamp(along / 18, 0, 1);
+    } else {
+      story.car.position.y = 0;
+    }
   }
 
-  function takeCar() {
+  function landOnRoof() {
     if (storyBeat.caught) return;
-    if (storyPhase !== "chase") return;
+    if (storyPhase !== "pull" && storyPhase !== "chase") return;
+    if (storyPhase === "chase" && !storyBeat.pullPrompt) return;
     storyBeat.caught = true;
     if (swinging) releaseWeb(0);
     forceWeb = false;
     webMouse = false;
-    zipping = false;
     zipHeld = false;
+    zipping = false;
     zipPhase = "idle";
     zipL.visible = false;
     zipR.visible = false;
-    driving = true;
+    driving = false;
     story.carSpeed = 0;
-    story.robber.visible = true;
+    if (story.bridge && story.car.position.z > story.bridge.position.z - 120) {
+      story.car.position.x = story.bridge.position.x;
+      let parkZ = Math.max(story.car.position.z, story.bridge.position.z - 64);
+      if (Math.abs(parkZ - (story.bridge.position.z - 38)) < 11) parkZ = story.bridge.position.z - 54;
+      story.car.position.z = parkZ;
+      story.car.position.y = 8.7;
+      story.carYaw = 0;
+      story.car.rotation.set(0, 0, 0);
+    }
     story.beacon.visible = false;
     if (story.beam) story.beam.visible = false;
+    storyPhase = "roof";
+    storyBeat.roofPrompt = true;
+    stickStoryToCar();
+    yaw = story.carYaw + Math.PI;
+    pitch = -0.55;
+    setFocus(true);
+    showPrompt("Press Q to open the weapon wheel and switch to Fist, then use it to break into the car.");
+    document.getElementById("chase-hud").hidden = true;
+  }
+
+  function startRoofRip() {
+    if (storyBeat.ripped) return;
+    storyBeat.ripped = true;
+    storyPhase = "rip";
+    cutKind = "rip";
+    cutT = 0;
+    hidePrompt();
+    setFocus(false);
+    if (story.roofGlow) story.roofGlow.visible = false;
+    if (story.roof) {
+      story.roof.rotation.set(0, 0, 0);
+      story.roof.position.set(0, 0, 0);
+    }
+    if (story.roofMesh) {
+      story.roofMesh.rotation.set(0, 0, 0);
+      story.roofMesh.position.set(0, 1.292, -0.23);
+    }
+    if (story.roofLip) {
+      story.roofLip.rotation.set(0, 0, 0);
+      story.roofLip.position.set(0, -0.028, -0.82);
+    }
+    stickStoryToCar();
+    thirdPerson = true;
+    hero.visible = true;
+  }
+
+  function startDriverYank() {
+    if (storyBeat.driverOut) return;
+    storyBeat.driverOut = true;
+    storyPhase = "cutscene";
+    cutKind = "driver";
+    cutT = 0;
+    hidePrompt();
+    setFocus(false);
+    const world = driverWorldPos();
+    story.driverWorld = { x: world.x, y: world.y, z: world.z };
+    if (story.driver.parent === story.car) {
+      story.car.updateMatrixWorld(true);
+      scene.add(story.driver);
+      story.driver.position.copy(world);
+      story.driver.position.y -= 0.52 * (story.driver.scale.y || 1);
+    }
+    story.webA.visible = true;
+  }
+
+  function boardStoryCar() {
+    if (storyBeat.boarded) return;
+    storyBeat.boarded = true;
+    driving = true;
+    story.carSpeed = 0;
+    if (story.driver) story.driver.visible = false;
+    if (story.roof) story.roof.visible = false;
+    if (story.cabin) story.cabin.visible = false;
+    story.robber.visible = true;
+    if (story.bag) story.bag.visible = true;
+    storyPhase = "backseat";
+    cutKind = "backseat";
+    cutT = 0;
+    hidePrompt();
+    setFocus(false);
+    document.getElementById("chase-hud").hidden = true;
+  }
+
+  function showStoryChoice() {
     storyPhase = "choice";
+    cutKind = "";
+    driving = true;
+    if (story.roof) story.roof.visible = false;
+    if (story.cabin) story.cabin.visible = false;
+    if (story.interior) story.interior.visible = true;
+    if (story.robber) {
+      story.robber.visible = true;
+      story.robber.scale.setScalar(1.16);
+      story.robber.rotation.set(0, Math.PI, 0);
+    }
+    if (story.bag) {
+      story.bag.visible = true;
+      story.bag.position.set(-0.3, 0.64, -0.46);
+      story.bag.scale.setScalar(1.22);
+    }
     setFocus(true);
     document.getElementById("choice").hidden = false;
     document.getElementById("chase-hud").hidden = true;
     hidePrompt();
     if (document.pointerLockElement === canvas) document.exitPointerLock();
+  }
+
+  function tryWebDriver() {
+    if (storyPhase !== "driver" || storyBeat.driverOut || weapon !== "web") return false;
+    const world = driverWorldPos();
+    const aiming = aimHit && (aimHit.driver || (aimHit.object && story.driver && (aimHit.object === story.driver || story.driver.getObjectById(aimHit.object.id))));
+    const dist = Math.hypot(pos.x - world.x, pos.y - world.y, pos.z - world.z);
+    let aligned = false;
+    if (aimHit && aimHit.point) {
+      aligned = Math.hypot(aimHit.point.x - world.x, aimHit.point.y - world.y, aimHit.point.z - world.z) < 2.4;
+    }
+    const cp = Math.cos(pitch);
+    const fx = -Math.sin(yaw) * cp;
+    const fy = Math.sin(pitch);
+    const fz = -Math.cos(yaw) * cp;
+    const dx = world.x - pos.x;
+    const dy = world.y - pos.y;
+    const dz = world.z - pos.z;
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    const facing = (fx * dx + fy * dy + fz * dz) / dl;
+    if (!(aiming || aligned || (facing > 0.72 && dist < 8))) return false;
+    startDriverYank();
+    return true;
   }
 
   function chooseEnding(which) {
@@ -7783,6 +9071,7 @@ function boot(THREE) {
     const arrive = choice === "bridge" ? 36 : 28;
     if (Math.hypot(pos.x - target.x, pos.z - target.z) < arrive) {
       storyPhase = "cutscene";
+      cutKind = "ending";
       cutT = 0;
       hidePrompt();
       stageCutscene();
@@ -7797,12 +9086,16 @@ function boot(THREE) {
       pos.set(story.bridge.position.x + 8.85, 9.18 + EYE, story.bridge.position.z - 8.4);
       yaw = Math.atan2(-(story.car.position.x - pos.x), -(story.car.position.z - pos.z));
     } else {
-      story.car.position.set(story.warehouse.position.x, 0, story.warehouse.position.z + 18);
-      story.car.rotation.set(0, Math.PI, 0);
-      story.carYaw = Math.PI;
+      story.car.position.set(story.warehouse.position.x - 1.6, 0.24, story.warehouse.position.z + 28.4);
+      story.car.rotation.set(0, Math.PI * 0.78, 0);
+      story.carYaw = Math.PI * 0.78;
       story.carSpeed = 0;
-      pos.set(story.car.position.x + 2.65, 0.22 + EYE, story.car.position.z + 0.45);
-      yaw = Math.PI * 0.72;
+      const wfx = Math.sin(story.carYaw);
+      const wfz = Math.cos(story.carYaw);
+      const wrx = Math.cos(story.carYaw);
+      const wrz = -Math.sin(story.carYaw);
+      pos.set(story.car.position.x - wfx * 0.35 + wrx * 2.45, 0.24 + EYE, story.car.position.z - wfz * 0.35 + wrz * 2.45);
+      yaw = Math.atan2(-(story.car.position.x - wfx * 0.55 - pos.x), -(story.car.position.z - wfz * 0.55 - pos.z));
     }
     driving = false;
     thirdPerson = true;
@@ -7814,10 +9107,131 @@ function boot(THREE) {
     zipping = false;
     grounded = true;
     story.carSpeed = 0;
+    if (story.roof) story.roof.visible = false;
+    if (story.cabin) story.cabin.visible = false;
+    if (story.interior) story.interior.visible = true;
+    if (story.driver) story.driver.visible = false;
+    story.robber.visible = choice !== "bridge";
+    if (story.bag) story.bag.visible = choice !== "bridge";
+    if (choice !== "bridge") {
+      story.robber.position.set(0.18, 0.62, -0.58);
+      story.robber.rotation.set(0, 2.95, 0);
+      story.robber.scale.setScalar(1.28);
+    }
   }
 
   function updateCutscene(dt) {
     cutT += dt;
+    if (cutKind === "rip" || storyPhase === "rip") {
+      stickStoryToCar();
+      thirdPerson = true;
+      hero.visible = true;
+      if (story.roof) {
+        story.roof.visible = true;
+        story.roof.position.set(0, 0, 0);
+        story.roof.rotation.set(0, 0, 0);
+      }
+      if (story.roofMesh) {
+        story.roofMesh.visible = true;
+        holdRipRoof();
+      }
+      if (cutT > 1.15 && story.cabin) story.cabin.visible = false;
+      if (story.interior) story.interior.visible = true;
+      if (story.driver) {
+        story.driver.visible = true;
+        story.driver.rotation.set(0, 0.22, 0);
+        fitStoryDriver(true);
+      }
+      if (cutT > 2.55) {
+        if (story.roof) story.roof.visible = false;
+        if (story.roofMesh) {
+          story.roofMesh.visible = false;
+          story.roofMesh.position.set(0, 1.292, -0.23);
+          story.roofMesh.rotation.set(0, 0, 0);
+        }
+        if (story.roofLip) {
+          story.roofLip.visible = false;
+          story.roofLip.position.set(0, -0.028, -0.82);
+          story.roofLip.rotation.set(0, 0, 0);
+        }
+        storyPhase = "driver";
+        cutKind = "";
+        if (story.cabin) story.cabin.visible = false;
+        storyBeat.driverPrompt = true;
+        stickStoryToCar();
+        const world = driverWorldPos();
+        lookAtPoint(world.x, world.y, world.z);
+        if (story.driver) {
+          story.driver.visible = true;
+          fitStoryDriver(true);
+          story.driver.rotation.set(0, 0.35, 0);
+        }
+        weapon = "web";
+        wheelPick = "web";
+        setFocus(true);
+        showPrompt("Shoot a web at the driver.");
+      }
+      return;
+    }
+    if (cutKind === "driver") {
+      const fx = Math.sin(story.carYaw);
+      const fz = Math.cos(story.carYaw);
+      const rx = Math.cos(story.carYaw);
+      const rz = -Math.sin(story.carYaw);
+      if (story.driver) {
+        story.driver.visible = true;
+        const u = Math.min(1, cutT / 1.35);
+        story.driver.traverse((obj) => {
+          if (!obj.isMesh) return;
+          if (obj.geometry && obj.geometry.type === "CapsuleGeometry" && obj.position.y < 0.25) {
+            obj.rotation.x = 0.15;
+            obj.position.z = 0.02;
+            obj.position.y = 0.18;
+          }
+        });
+        story.driver.scale.setScalar(1.16);
+        story.driver.position.set(
+          story.car.position.x + fx * (0.35 + u * 1.15) + rx * (-0.15 - u * 2.15),
+          story.car.position.y + 1.22 + Math.sin(u * Math.PI) * 1.95,
+          story.car.position.z + fz * (0.35 + u * 1.15) + rz * (-0.15 - u * 2.15)
+        );
+        story.driver.rotation.set(u * 0.42, 0.55 + u * 0.65, u * 0.18);
+        story.driverWorld = { x: story.driver.position.x, y: story.driver.position.y + 0.95, z: story.driver.position.z };
+        const left = wristWorld(-1);
+        placeBeam(story.webA, left.x, left.y, left.z, story.driver.position.x, story.driver.position.y + 0.82, story.driver.position.z);
+        story.webA.scale.x = 0.28;
+        story.webA.scale.z = 0.28;
+      }
+      pos.set(story.car.position.x - fx * 0.2, story.car.position.y + 1.42 + EYE, story.car.position.z - fz * 0.2);
+      hero.visible = true;
+      if (cutT > 1.7) {
+        story.webA.visible = false;
+        if (story.driver) story.driver.visible = false;
+        boardStoryCar();
+      }
+      return;
+    }
+    if (cutKind === "backseat" || storyPhase === "backseat") {
+      driving = true;
+      story.carSpeed = 0;
+      story.robber.visible = true;
+      if (story.bag) story.bag.visible = true;
+      if (story.roof) story.roof.visible = false;
+      if (story.cabin) story.cabin.visible = false;
+      if (story.interior) story.interior.visible = true;
+      story.robber.position.set(0.26, 0.54, -0.62);
+      story.robber.rotation.set(0.02, 0.12, 0);
+      story.robber.scale.setScalar(1.2);
+      if (story.bag) {
+        story.bag.position.set(-0.28, 0.64, -0.5);
+        story.bag.rotation.set(-0.22, 0.18, 0);
+        story.bag.scale.setScalar(1.18);
+      }
+      hero.visible = false;
+      storyBeat.backseat = true;
+    if (cutT > 2.8) showStoryChoice();
+      return;
+    }
     if (choice === "bridge") {
       story.car.position.y = 9.4 + Math.min(5.4, cutT * 2.8);
       story.car.rotation.x = 0;
@@ -7834,22 +9248,50 @@ function boot(THREE) {
       if (story.webD) placeBeam(story.webD, story.bridge.position.x + 2.4, 34.8, story.bridge.position.z + 38, story.car.position.x + 0.35, story.car.position.y + 1.7, story.car.position.z + 0.8);
       if (story.webE) placeBeam(story.webE, story.bridge.position.x - 7.6, 36.6, story.bridge.position.z + 38, story.car.position.x - 0.9, story.car.position.y + 1.2, story.car.position.z + 0.7);
       if (story.webF) placeBeam(story.webF, story.bridge.position.x + 7.6, 36.6, story.bridge.position.z - 38, story.car.position.x + 0.9, story.car.position.y + 1.2, story.car.position.z - 0.7);
-      if (story.webWrap) story.webWrap.visible = false;
-      pos.set(story.bridge.position.x + 8.85, 9.18 + EYE, story.bridge.position.z - 8.4);
-      yaw = Math.atan2(-(story.car.position.x - pos.x), -(story.car.position.z - pos.z));
+      story.webA.scale.x = 0.42;
+      story.webA.scale.z = 0.42;
+      story.webB.scale.x = 0.42;
+      story.webB.scale.z = 0.42;
+      if (story.webC) { story.webC.scale.x = 0.38; story.webC.scale.z = 0.38; }
+      if (story.webD) { story.webD.scale.x = 0.38; story.webD.scale.z = 0.38; }
+      if (story.webE) { story.webE.scale.x = 0.34; story.webE.scale.z = 0.34; }
+      if (story.webF) { story.webF.scale.x = 0.34; story.webF.scale.z = 0.34; }
+      if (story.webWrap) {
+        story.webWrap.visible = cutT > 0.35;
+        story.webWrap.position.set(story.car.position.x, story.car.position.y + 1.05, story.car.position.z);
+        story.webWrap.rotation.set(0.15, story.carYaw, 0.08);
+        story.webWrap.scale.setScalar(1.72);
+      }
+      if (cutT < 0.85) {
+        pos.set(story.bridge.position.x + 8.85, 9.18 + EYE, story.bridge.position.z - 8.4);
+        yaw = Math.atan2(-(story.car.position.x - pos.x), -(story.car.position.z - pos.z));
+        swinging = false;
+      } else {
+        const u = Math.min(1, (cutT - 0.85) / 2.6);
+        const arc = Math.sin(Math.min(1, u) * Math.PI * 0.72);
+        pos.set(
+          story.bridge.position.x + 7.4 - u * 2.4,
+          9.18 + EYE + 1.6 + arc * 6.4,
+          story.bridge.position.z - 6.2 + u * 7.2
+        );
+        yaw = Math.atan2(-(story.car.position.x - pos.x), -(story.car.position.z - pos.z));
+        swinging = true;
+        anchor.set(story.bridge.position.x + 2.4, 36.2, story.bridge.position.z - 38);
+        wristSide = 1;
+      }
       hero.visible = true;
       vel.set(0, 0, 0);
       rolling = false;
       flipping = false;
-      grounded = true;
+      grounded = cutT < 0.85;
       if (story.beacon) story.beacon.visible = false;
       if (story.beam) story.beam.visible = false;
       for (let i = 0; i < story.police.length; i++) {
         const pc = story.police[i];
         pc.visible = true;
         pc.scale.setScalar(1.12);
-        pc.position.set(story.bridge.position.x - 3.6 + i * 7.4, 8.9, story.bridge.position.z - 16.5 - i * 4.4);
-        pc.rotation.y = 0.08;
+        pc.position.set(story.bridge.position.x - 3.4 + i * 7.6, 8.92, story.bridge.position.z - 5.2 - i * 3.4);
+        pc.rotation.y = 0.02;
         const flash = (Math.floor(cutT * 8) + i) % 2;
         pc.userData.siren.material.color.setHex(flash ? 0xff3355 : 0x3388ff);
         if (pc.userData.sirenB) pc.userData.sirenB.material.color.setHex(flash ? 0x3388ff : 0xff3355);
@@ -7857,41 +9299,96 @@ function boot(THREE) {
     } else {
       driving = false;
       thirdPerson = true;
-      story.car.position.set(story.warehouse.position.x, 0, story.warehouse.position.z + 18);
-      story.car.rotation.set(0, Math.PI, 0);
+      story.car.position.set(story.warehouse.position.x - 1.6, 0.24, story.warehouse.position.z + 28.4);
+      story.car.rotation.set(0, Math.PI * 0.78, 0);
+      story.carYaw = Math.PI * 0.78;
       story.carSpeed = 0;
-      pos.set(story.car.position.x + 2.65, 0.22 + EYE, story.car.position.z + 0.45);
-      yaw = Math.PI * 0.72;
+      const wfx = Math.sin(story.carYaw);
+      const wfz = Math.cos(story.carYaw);
+      const wrx = Math.cos(story.carYaw);
+      const wrz = -Math.sin(story.carYaw);
+      pos.set(story.car.position.x - wfx * 0.35 + wrx * 2.45, 0.24 + EYE, story.car.position.z - wfz * 0.35 + wrz * 2.45);
+      yaw = Math.atan2(-(story.car.position.x - wfx * 0.55 - pos.x), -(story.car.position.z - wfz * 0.55 - pos.z));
       rolling = false;
       flipping = false;
       grounded = true;
       if (story.beacon) story.beacon.visible = false;
       if (story.beam) story.beam.visible = false;
+      if (story.interior) story.interior.visible = true;
       story.robber.visible = true;
-      story.robber.position.set(0.04, 0.4, -0.5);
-      story.robber.rotation.y = Math.PI;
-      story.webA.visible = true;
-      story.webB.visible = true;
+      if (story.bag) story.bag.visible = true;
+      story.robber.position.set(0.22, 0.54, -0.6);
+      story.robber.rotation.set(0.04, Math.PI, 0);
+      story.robber.updateMatrixWorld(true);
+      const robberFace = new THREE.Vector3();
+      story.robber.getWorldPosition(robberFace);
+      const faceYaw = Math.atan2(camera.position.x - robberFace.x, camera.position.z - robberFace.z);
+      story.robber.rotation.y = faceYaw - story.car.rotation.y;
+      story.robber.scale.setScalar(1.22);
+      if (story.bag) {
+        story.bag.position.set(-0.34, 0.56, -0.54);
+        story.bag.scale.setScalar(1.02);
+        story.bag.visible = true;
+      }
+      const shootA = Math.min(1, cutT / 0.5);
+      const shootB = Math.min(1, Math.max(0, (cutT - 0.38) / 0.5));
+      story.webA.visible = shootA > 0.04;
+      story.webB.visible = shootB > 0.04;
       const left = wristWorld(-1);
       const right = wristWorld(1);
-      placeBeam(story.webA, left.x, left.y, left.z, story.car.position.x + 0.28, 1.08, story.car.position.z - 0.42);
-      placeBeam(story.webB, right.x, right.y, right.z, story.car.position.x - 0.18, 0.98, story.car.position.z - 0.72);
-      story.webA.scale.x = 0.38;
-      story.webA.scale.z = 0.38;
-      story.webB.scale.x = 0.38;
-      story.webB.scale.z = 0.38;
-      if (story.webWrap) {
-        story.webWrap.visible = true;
-        story.webWrap.scale.setScalar(1);
-        story.webWrap.position.set(story.car.position.x + 0.08, 0.92, story.car.position.z - 1.55);
-        story.webWrap.rotation.set(0.2, 0.15, 0.1);
+      const robberWorld = new THREE.Vector3();
+      story.robber.updateMatrixWorld(true);
+      story.robber.getWorldPosition(robberWorld);
+      const pinA = { x: robberWorld.x + 0.1, y: robberWorld.y + 0.72, z: robberWorld.z + 0.05 };
+      const pinB = { x: robberWorld.x - 0.08, y: robberWorld.y + 0.52, z: robberWorld.z - 0.02 };
+      placeBeam(
+        story.webA,
+        left.x, left.y, left.z,
+        left.x + (pinA.x - left.x) * shootA,
+        left.y + (pinA.y - left.y) * shootA,
+        left.z + (pinA.z - left.z) * shootA
+      );
+      placeBeam(
+        story.webB,
+        right.x, right.y, right.z,
+        right.x + (pinB.x - right.x) * shootB,
+        right.y + (pinB.y - right.y) * shootB,
+        right.z + (pinB.z - right.z) * shootB
+      );
+      story.webA.scale.x = 0.09;
+      story.webA.scale.z = 0.09;
+      story.webB.scale.x = 0.09;
+      story.webB.scale.z = 0.09;
+      if (story.webWrap) story.webWrap.visible = false;
+      if (story.robberWrap) {
+        const wrapOn = cutT > 1.05;
+        story.robberWrap.visible = wrapOn;
+        if (wrapOn) {
+          const grow = Math.min(1, (cutT - 1.05) / 0.35);
+          story.robberWrap.position.set(0, 0, 0);
+          story.robberWrap.rotation.set(0, 0, 0);
+          story.robberWrap.scale.setScalar(0.94 + grow * 0.06);
+          story.webA.visible = cutT < 2.7;
+          story.webB.visible = cutT < 2.7;
+        }
+      }
+      if (cutT > 1.15) {
+        story.robber.rotation.set(0.05, story.robber.rotation.y, 0);
+        story.robber.position.set(0.26, 0.56, -0.6);
+        story.robber.updateMatrixWorld(true);
+        const robberPin = new THREE.Vector3();
+        story.robber.getWorldPosition(robberPin);
+        const pinYaw = Math.atan2(camera.position.x - robberPin.x, camera.position.z - robberPin.z);
+        story.robber.rotation.y = pinYaw - story.car.rotation.y;
       }
     }
-    if (cutT > 3.2) {
+    if (cutT > 3.8) {
       storyPhase = "done";
+      if (choice === "bridge") swinging = true;
+      else swinging = false;
       if (choice !== "bridge") {
-        story.webA.visible = true;
-        story.webB.visible = true;
+        story.webA.visible = false;
+        story.webB.visible = false;
       }
       const end = document.getElementById("story-end");
       end.hidden = false;
@@ -7911,7 +9408,7 @@ function boot(THREE) {
       const idx = story.driveIndex || 0;
       target = route && route[idx] ? route[idx] : (choice === "bridge" ? story.bridge.position : story.warehouse.position);
     }
-    else if ((storyPhase === "chase" || storyPhase === "tutorial2" || storyPhase === "swing") && story.car.visible) target = story.car.position;
+    else if ((storyPhase === "chase" || storyPhase === "tutorial2" || storyPhase === "swing" || storyPhase === "drop" || storyPhase === "tutorial1" || storyPhase === "pull") && story.car.visible) target = story.car.position;
     if (!target) {
       el.style.display = "none";
       return;
@@ -7925,7 +9422,7 @@ function boot(THREE) {
   function updateChaseHud() {
     const hud = document.getElementById("chase-hud");
     const distEl = document.getElementById("chase-dist");
-    if (!story.car.visible || driving || storyPhase === "choice" || storyPhase === "done" || storyPhase === "cutscene") {
+    if (!story.car.visible || driving || storyPhase === "choice" || storyPhase === "done" || storyPhase === "cutscene" || storyPhase === "roof" || storyPhase === "driver" || storyPhase === "rip" || storyPhase === "backseat" || storyPhase === "pull") {
       hud.hidden = true;
       return;
     }
@@ -7962,6 +9459,12 @@ function boot(THREE) {
       zipR.visible = false;
       return;
     }
+    if (zipHeld && !zipping && !aimHit && story.car.visible && storyPhase === "pull") {
+      aimHit = {
+        point: new THREE.Vector3(story.car.position.x, story.car.position.y + 1.6, story.car.position.z),
+        distance: Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z)
+      };
+    }
     if (zipHeld && !zipping && !aimHit) {
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
@@ -7995,9 +9498,9 @@ function boot(THREE) {
       zipTarget.copy(aimHit.point);
       if (story.car.visible) {
         const d = Math.hypot(aimHit.point.x - story.car.position.x, aimHit.point.z - story.car.position.z);
-        if (d < 10) zipTarget.set(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
+        if (d < 10 || storyPhase === "pull") zipTarget.set(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
       }
-      if (!(story.car.visible && storyPhase === "chase")) zipTarget.y = Math.max(zipTarget.y, 11.5);
+      if (!(story.car.visible && (storyPhase === "chase" || storyPhase === "pull"))) zipTarget.y = Math.max(zipTarget.y, 11.5);
       zipping = true;
       zipPhase = "shoot";
       zipT = 0;
@@ -8015,7 +9518,7 @@ function boot(THREE) {
       const shootFloor = groundHeight(pos.x, pos.z) + EYE + 2.35;
       if (pos.y < shootFloor) pos.y = shootFloor;
     }
-    if (story.car.visible && storyPhase === "chase") {
+    if (story.car.visible && (storyPhase === "chase" || storyPhase === "pull")) {
       zipTarget.set(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
     } else {
       zipTarget.y = Math.max(zipTarget.y, 11.5);
@@ -8052,18 +9555,18 @@ function boot(THREE) {
     vel.x += (dx / dist) * pull * dt * 3.4;
     vel.y += (dy / dist) * pull * dt * 3.1 - 6 * dt;
     vel.z += (dz / dist) * pull * dt * 3.4;
-    const zipFloor = groundHeight(pos.x, pos.z) + EYE + 3.7;
+    const zipFloor = storyPhase === "pull"
+      ? story.car.position.y + 2.15
+      : groundHeight(pos.x, pos.z) + EYE + 3.7;
     if (pos.y < zipFloor) {
       pos.y = zipFloor;
       if (vel.y < 0) vel.y = 2.4;
     }
-    if (dist < 3.4) {
+    const arriveDist = storyPhase === "pull" ? 4.6 : 3.4;
+    if (dist < arriveDist || (storyPhase === "pull" && Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z) < 3.2 && pos.y < story.car.position.y + 4.2)) {
       zipPhase = "arrive";
       finishZip(true);
-      if (story.car.visible && storyPhase === "chase") {
-        const carD = Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z);
-        if (carD < 12 && storyPhase === "chase") takeCar();
-      }
+      if (story.car.visible && storyPhase === "pull") landOnRoof();
     }
   }
 
@@ -8082,7 +9585,7 @@ function boot(THREE) {
     zipL.visible = false;
     zipR.visible = false;
     zipLaunch = false;
-    if (story.car.visible && storyPhase === "chase" && Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z) < 9) takeCar();
+    if (arrived && story.car.visible && storyPhase === "pull") landOnRoof();
   }
 
   function updateClimb(dt) {
@@ -8156,10 +9659,17 @@ function boot(THREE) {
 
   function tryPunch() {
     if (weapon !== "fist") return;
-    punchT = 0.38;
+    punchT = 0.72;
     if (!story.car.visible) return;
+    if (storyPhase !== "roof" || storyBeat.ripped) return;
     const d = Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z);
-    if (d < 12 && pos.y < 14 && storyPhase === "chase") takeCar();
+    if (d > 6) return;
+    storyBeat.roofHits += 1;
+    if (story.roof) {
+      story.roof.rotation.z = (storyBeat.roofHits % 2 ? 0.04 : -0.04);
+      story.roof.position.y = storyBeat.roofHits * 0.015;
+    }
+    if (storyBeat.roofHits >= 4) startRoofRip();
   }
 
   if (automated) {
@@ -8212,22 +9722,50 @@ function boot(THREE) {
       },
       toggleView() { thirdPerson = !thirdPerson; hero.visible = thirdPerson; },
       holdZip(on) { zipHeld = !!on; },
+      punch() { punchEdge = true; },
       openWheel() { openWheel(); },
       closeWheel() { closeWheel(); },
       setWeapon(name) { weapon = name === "fist" ? "fist" : "web"; wheelPick = weapon; },
       choose(which) { chooseEnding(which); },
       story() {
+        const driverPos = story.driver ? driverWorldPos() : { x: 0, y: 0, z: 0 };
         return {
           mode: gameMode, phase: storyPhase, focus: focusOn, thirdPerson, weapon, climbing, zipping, driving,
           carX: story.car.position.x, carY: story.car.position.y, carZ: story.car.position.z,
-          carVisible: story.car.visible, heroVisible: hero.visible, choice,
+          x: pos.x, y: pos.y, z: pos.z, pathIndex: story.pathIndex,
+          carVisible: story.car.visible, heroVisible: hero.visible, choice, cutKind,
+          debugCam: (() => { const wr = wristWorld(1); const wl = wristWorld(-1); const foot = hero.userData.joints.ankleR ? hero.userData.joints.ankleR.getWorldPosition(new THREE.Vector3()) : null; return { x: camera.position.x, y: camera.position.y, z: camera.position.z, heroX: hero.position.x, heroY: hero.position.y, heroZ: hero.position.z, heroRotX: hero.rotation.x, swinging, grounded, webVisible: web.visible, wristR: { x: wr.x, y: wr.y, z: wr.z }, wristL: { x: wl.x, y: wl.y, z: wl.z }, footY: foot ? foot.y : null, shoulderR: hero.userData.joints.shoulderR.rotation.x, thirdPerson, fov: camera.fov, heroVisible: hero.visible, bodyVisible: !!(hero.userData.body && hero.userData.body.visible) }; })(),
           prompt: document.getElementById("story-prompt").hidden ? "" : document.getElementById("story-prompt").textContent,
           chaseHud: !document.getElementById("chase-hud").hidden,
           choiceVisible: !document.getElementById("choice").hidden,
           endVisible: !document.getElementById("story-end").hidden,
           endText: document.getElementById("story-end-text").textContent,
           wheelOpen,
-          zipPhase
+          zipPhase,
+          roofHits: storyBeat.roofHits,
+          roofVisible: !!(story.roof && story.roof.visible),
+          roofGlow: !!(story.roofGlow && story.roofGlow.visible),
+          driverVisible: !!(story.driver && story.driver.visible),
+          bagVisible: !!(story.bag && story.bag.visible),
+          robberVisible: !!(story.robber && story.robber.visible),
+          driverX: driverPos.x, driverY: driverPos.y, driverZ: driverPos.z,
+          beat: { ...storyBeat },
+          debugRip: (() => {
+            if (!hero || !story || !story.roofMesh) return null;
+            const lw = wristWorld(-1);
+            const rw = wristWorld(1);
+            story.roofMesh.updateMatrixWorld(true);
+            const rp = new THREE.Vector3();
+            story.roofMesh.getWorldPosition(rp);
+            return {
+              cutT,
+              heroY: hero.position.y,
+              left: { x: lw.x, y: lw.y, z: lw.z },
+              right: { x: rw.x, y: rw.y, z: rw.z },
+              roof: { x: rp.x, y: rp.y, z: rp.z },
+              roofLocal: { x: story.roofMesh.position.x, y: story.roofMesh.position.y, z: story.roofMesh.position.z }
+            };
+          })()
         };
       },
       lookScale() { return { mouse: LOOK_MOUSE, touch: LOOK_TOUCH }; },
