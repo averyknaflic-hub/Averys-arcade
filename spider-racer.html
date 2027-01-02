@@ -714,7 +714,16 @@ function boot(THREE) {
     for (let i = 0; i < mats.length; i++) if (mats[i]) mats[i].vertexColors = true;
   });
   if (story && story.warehouse) { flattenMeshes(story.warehouse); paletteMaterials(story.warehouse); shareMaterials(story.warehouse); mergeGroupMeshes(story.warehouse); }
-  if (story && story.bridge) { flattenMeshes(story.bridge); paletteMaterials(story.bridge); shareMaterials(story.bridge); mergeGroupMeshes(story.bridge); }
+    if (story && story.bridge) {
+      flattenMeshes(story.bridge);
+      shareMaterials(story.bridge);
+      mergeGroupMeshes(story.bridge);
+      story.bridge.traverse((obj) => {
+        if (!obj.isMesh) return;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      });
+    }
   if (story && story.webWrap) { flattenMeshes(story.webWrap); mergeGroupMeshes(story.webWrap); }
   if (gate && gate.group) {
     mergeGroupMeshes(gate.group);
@@ -1321,7 +1330,7 @@ function boot(THREE) {
       if (!held) {
         if (swinging) releaseWeb(RELEASE_BOOST);
         webLatched = false;
-      } else if (!swinging && !webLatched && storyPhase !== "roof" && storyPhase !== "rip" && storyPhase !== "driver" && tryAttach()) {
+      } else if (!swinging && !webLatched && storyPhase !== "roof" && storyPhase !== "rip" && storyPhase !== "driver" && !(storyPhase === "pull" && zipping) && tryAttach()) {
         webLatched = true;
       } else if (!swinging && !webLatched && storyPhase === "driver" && tryWebDriver()) {
         webLatched = true;
@@ -1467,6 +1476,7 @@ function boot(THREE) {
       vel.set(0, 0, 0);
       swinging = false;
     }
+    if (storyPhase === "roof" || storyPhase === "rip" || storyPhase === "driver") stickStoryToCar();
   }
 
   function moveOnGround(dt) {
@@ -1937,24 +1947,19 @@ function boot(THREE) {
         const dx = story.driverWorld ? story.driverWorld.x : story.car.position.x;
         const dy = story.driverWorld ? story.driverWorld.y : 1.2;
         const dz = story.driverWorld ? story.driverWorld.z : story.car.position.z;
-        camera.position.set(
-          story.car.position.x + fx * 1.55 + rx * 5.15,
-          story.car.position.y + 2.55,
-          story.car.position.z + fz * 1.55 + rz * 5.15
-        );
-        camera.lookAt(dx * 0.7 + story.car.position.x * 0.3, Math.max(1.45, dy * 0.78 + 0.28), dz * 0.7 + story.car.position.z * 0.3);
-      } else if (cutKind === "backseat" || storyPhase === "backseat") {
         const s = story.car.scale.x || 1;
         camera.position.set(
-          story.car.position.x + fx * 0.08 * s + rx * 0.42 * s,
-          story.car.position.y + 2.32 * s,
-          story.car.position.z + fz * 0.08 * s + rz * 0.42 * s
+          story.car.position.x - fx * 0.55 * s + rx * 2.35 * s,
+          story.car.position.y + 2.05 * s,
+          story.car.position.z - fz * 0.55 * s + rz * 2.35 * s
         );
-        camera.lookAt(
-          story.car.position.x - fx * 0.5 * s + rx * -0.02 * s,
-          story.car.position.y + 0.9 * s,
-          story.car.position.z - fz * 0.5 * s + rz * -0.02 * s
-        );
+        camera.lookAt(dx, dy, dz);
+      } else if (cutKind === "backseat" || storyPhase === "backseat") {
+        story.car.updateMatrixWorld(true);
+        const cam = story.car.localToWorld(new THREE.Vector3(-0.22, 2.18, 0.02));
+        const look = story.car.localToWorld(new THREE.Vector3(-0.22, 1.08, -0.46));
+        camera.position.copy(cam);
+        camera.lookAt(look);
       } else if (choice === "bridge") {
         camera.position.set(
           story.bridge.position.x + 11.4,
@@ -2090,24 +2095,17 @@ function boot(THREE) {
       const rz = -Math.sin(story.carYaw);
       if (storyPhase === "driver") {
         const world = driverWorldPos();
-        camera.position.set(
-          story.car.position.x + fx * 3.15 + rx * 2.45,
-          story.car.position.y + 2.05,
-          story.car.position.z + fz * 3.15 + rz * 2.45
-        );
+        story.car.updateMatrixWorld(true);
+        const cam = story.car.localToWorld(new THREE.Vector3(-0.22, 1.52, 1.28));
+        camera.position.copy(cam);
         camera.lookAt(world.x, world.y - 0.02, world.z);
       } else {
-        let side = 3.05;
-        let camX = story.car.position.x - fx * 2.85 + rx * side;
-        let camZ = story.car.position.z - fz * 2.85 + rz * side;
-        const camY = story.car.position.y + 2.48;
-        if (cameraBlocked(camX, camY, camZ)) {
-          side = -3.55;
-          camX = story.car.position.x - fx * 4.15 + rx * side;
-          camZ = story.car.position.z - fz * 4.15 + rz * side;
-        }
-        camera.position.set(camX, camY, camZ);
-        camera.lookAt(story.car.position.x - fx * 0.04, story.car.position.y + 1.18, story.car.position.z - fz * 0.04);
+        story.car.updateMatrixWorld(true);
+        let cam = story.car.localToWorld(new THREE.Vector3(2.55, 2.85, -2.15));
+        if (cameraBlocked(cam.x, cam.y, cam.z)) cam = story.car.localToWorld(new THREE.Vector3(-2.85, 2.95, -2.35));
+        const look = story.car.localToWorld(new THREE.Vector3(0.0, 1.72, 0.02));
+        camera.position.copy(cam);
+        camera.lookAt(look);
       }
       camera.up.set(0, 1, 0);
     } else if (storyPhase === "pull" && story && story.car) {
@@ -3474,6 +3472,337 @@ function boot(THREE) {
     const tex = finishTexture(c);
     tex.repeat.set(420, 420);
     return tex;
+  }
+
+  function paintBridgeAsphalt() {
+    const S = 512;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const rng = mulberry32(1904);
+    g.fillStyle = "#2a2d31";
+    g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 22000; i++) {
+      const v = 34 + (rng() * 38 | 0);
+      g.fillStyle = "rgba(" + v + "," + (v + 1) + "," + (v + 3) + "," + (0.35 + rng() * 0.4) + ")";
+      g.fillRect(rng() * S, rng() * S, 1 + rng() * 2.2, 1 + rng() * 2.2);
+    }
+    g.fillStyle = "rgba(16,18,22,0.28)";
+    for (let i = 0; i < 22; i++) g.fillRect(rng() * S, rng() * S, 28 + rng() * 90, 8 + rng() * 18);
+    g.strokeStyle = "rgba(18,20,24,0.35)";
+    g.lineWidth = 1.2;
+    for (let i = 0; i < 10; i++) {
+      g.beginPath();
+      let x = rng() * S;
+      let y = rng() * S;
+      g.moveTo(x, y);
+      for (let k = 0; k < 6; k++) {
+        x += (rng() - 0.5) * 40;
+        y += (rng() - 0.4) * 30;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    return finishTexture(c);
+  }
+
+  function paintBridgePlanks() {
+    const S = 512;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const rng = mulberry32(1905);
+    const plank = 28;
+    g.fillStyle = "#1c120c";
+    g.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y += plank) {
+      const tone = 48 + (rng() * 28 | 0);
+      g.fillStyle = "rgb(" + (tone + 28) + "," + (tone + 8) + "," + Math.max(14, tone - 12) + ")";
+      g.fillRect(0, y + 2, S, plank - 3);
+      g.fillStyle = "rgba(10,7,5,0.96)";
+      g.fillRect(0, y, S, 4);
+      g.fillStyle = "rgba(186,148,96,0.22)";
+      g.fillRect(0, y + 4, S, 1);
+      g.fillStyle = "rgba(28,18,12,0.28)";
+      g.fillRect(0, y + plank - 4, S, 2);
+      for (let x = 14; x < S; x += 38 + (rng() * 16 | 0)) {
+        g.fillStyle = "rgba(18,12,8,0.7)";
+        g.beginPath();
+        g.arc(x, y + plank * 0.52, 1.8, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = "rgba(92,74,52,0.35)";
+        g.beginPath();
+        g.arc(x - 0.4, y + plank * 0.48, 0.7, 0, Math.PI * 2);
+        g.fill();
+      }
+      for (let i = 0; i < 14; i++) {
+        g.strokeStyle = "rgba(48,32,20," + (0.18 + rng() * 0.22) + ")";
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(rng() * S, y + 5);
+        g.bezierCurveTo(rng() * S, y + 10, rng() * S, y + plank - 8, rng() * S, y + plank - 5);
+        g.stroke();
+      }
+      if (rng() > 0.55) {
+        g.fillStyle = "rgba(36,28,22," + (0.12 + rng() * 0.16) + ")";
+        g.fillRect(rng() * S, y + 6, 40 + rng() * 90, 8 + rng() * 10);
+      }
+    }
+    return finishTexture(c);
+  }
+
+  function paintBridgeGranite() {
+    const S = 512;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const rng = mulberry32(1906);
+    g.fillStyle = "#3e3a36";
+    g.fillRect(0, 0, S, S);
+    const rows = 14;
+    const rh = S / rows;
+    for (let y = 0; y < rows; y++) {
+      const offset = y % 2 ? 26 : 0;
+      for (let x = -52; x < S; x += 52) {
+        const v = 78 + (rng() * 24 | 0);
+        g.fillStyle = "rgb(" + v + "," + (v - 5) + "," + (v - 14) + ")";
+        g.fillRect(x + offset + 1, y * rh + 1, 50, rh - 2);
+      }
+    }
+    for (let i = 0; i < 80; i++) {
+      g.fillStyle = "rgba(48,44,40," + (0.08 + rng() * 0.12) + ")";
+      g.fillRect(rng() * S, rng() * S, 8 + rng() * 22, 4 + rng() * 10);
+    }
+    return finishTexture(c);
+  }
+
+  function paintDuffelFabric() {
+    const S = 256;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const rng = mulberry32(1907);
+    g.fillStyle = "#4a5638";
+    g.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y += 3) {
+      g.fillStyle = y % 6 === 0 ? "rgba(18,24,16,0.28)" : "rgba(168,184,132,0.16)";
+      g.fillRect(0, y, S, 1);
+    }
+    for (let x = 0; x < S; x += 3) {
+      g.fillStyle = "rgba(22,30,18,0.16)";
+      g.fillRect(x, 0, 1, S);
+    }
+    for (let i = 0; i < 90; i++) {
+      g.fillStyle = "rgba(18,24,16," + (0.08 + rng() * 0.12) + ")";
+      g.fillRect(rng() * S, rng() * S, 6 + rng() * 22, 2 + rng() * 8);
+    }
+    g.strokeStyle = "rgba(186,198,142,0.32)";
+    g.lineWidth = 1.4;
+    g.setLineDash([5, 4]);
+    g.strokeRect(10, 10, S - 20, S - 20);
+    g.setLineDash([]);
+    return finishTexture(c);
+  }
+
+  function paintClothWeave(base) {
+    const S = 256;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    g.fillStyle = base;
+    g.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y += 2) {
+      g.fillStyle = y % 4 === 0 ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.05)";
+      g.fillRect(0, y, S, 1);
+    }
+    for (let x = 0; x < S; x += 2) {
+      g.fillStyle = "rgba(0,0,0,0.06)";
+      g.fillRect(x, 0, 1, S);
+    }
+    const tex = finishTexture(c);
+    tex.repeat.set(2.4, 2.4);
+    return tex;
+  }
+
+  function paintCrookFace(skinHex, masked) {
+    const S = 512;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const rng = mulberry32(masked ? 1911 : 1912);
+    if (masked) {
+      g.fillStyle = "#3a4450";
+      g.fillRect(0, 0, S, S);
+      for (let y = 0; y < S; y += 2) {
+        g.fillStyle = y % 4 === 0 ? "rgba(18,24,32,0.38)" : "rgba(168,180,192,0.22)";
+        g.fillRect(0, y, S, 1);
+      }
+      for (let x = 0; x < S; x += 3) {
+        g.fillStyle = "rgba(28,36,46,0.16)";
+        g.fillRect(x, 0, 1, S);
+      }
+      g.fillStyle = "rgba(24,30,38,0.28)";
+      g.fillRect(S * 0.485, 0, S * 0.03, S);
+      const shade = g.createRadialGradient(S * 0.5, S * 0.58, 18, S * 0.5, S * 0.62, 170);
+      shade.addColorStop(0, "rgba(120,132,146,0.10)");
+      shade.addColorStop(1, "rgba(28,34,42,0.18)");
+      g.fillStyle = shade;
+      g.fillRect(0, 0, S, S);
+    } else {
+      g.fillStyle = skinHex;
+      g.fillRect(0, 0, S, S);
+      for (let i = 0; i < 3200; i++) {
+        const v = 28 + (rng() * 22 | 0);
+        g.fillStyle = "rgba(" + v + "," + Math.max(0, v - 12) + "," + Math.max(0, v - 18) + "," + (0.035 + rng() * 0.05) + ")";
+        g.fillRect(rng() * S, rng() * S, 1 + rng() * 2, 1 + rng() * 2);
+      }
+      const cheek = g.createRadialGradient(S * 0.5, S * 0.60, 16, S * 0.5, S * 0.62, 130);
+      cheek.addColorStop(0, "rgba(176,104,84,0.18)");
+      cheek.addColorStop(1, "rgba(92,52,40,0.0)");
+      g.fillStyle = cheek;
+      g.fillRect(0, 0, S, S);
+      g.fillStyle = "rgba(92,58,46,0.20)";
+      g.beginPath();
+      g.ellipse(S * 0.5, S * 0.80, 48, 28, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "rgba(72,46,38,0.12)";
+      g.fillRect(0, 0, S, S * 0.42);
+    }
+    const faceX = S * 0.5;
+    const eyeY = S * 0.612;
+    const mouthY = S * 0.778;
+    function almond(cx, cy, rx, ry, fill) {
+      g.fillStyle = fill;
+      g.beginPath();
+      g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    if (masked) {
+      g.fillStyle = "rgba(22,28,34,0.28)";
+      g.beginPath();
+      g.ellipse(faceX, S * 0.70, 78, 92, 0, 0, Math.PI * 2);
+      g.fill();
+      [-1, 1].forEach((sign) => {
+        const cx = faceX + sign * 52;
+        almond(cx, eyeY, 36, 20, "#0a0c10");
+        almond(cx, eyeY + 0.6, 28, 15, "#f7f3ec");
+        almond(cx + sign * 1.2, eyeY + 0.8, 10.5, 10.2, "#2f5a44");
+        almond(cx + sign * 1.2, eyeY + 0.8, 4.6, 4.6, "#100e0c");
+        almond(cx + sign * 3.4, eyeY - 3.2, 2.4, 2.4, "rgba(255,255,255,0.96)");
+        g.strokeStyle = "rgba(18,22,28,0.95)";
+        g.lineWidth = 4.2;
+        g.beginPath();
+        g.ellipse(cx, eyeY, 30, 16, 0, 0, Math.PI * 2);
+        g.stroke();
+        g.strokeStyle = "rgba(22,28,36,0.7)";
+        g.lineWidth = 3.0;
+        g.beginPath();
+        g.moveTo(cx - 22, eyeY - 18);
+        g.quadraticCurveTo(cx, eyeY - 26, cx + 22, eyeY - 16);
+        g.stroke();
+      });
+      g.fillStyle = "rgba(28,34,42,0.34)";
+      g.beginPath();
+      g.ellipse(faceX, S * 0.678, 9, 14, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#1a1412";
+      g.beginPath();
+      g.ellipse(faceX, mouthY + 1, 18, 8, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#c4a090";
+      g.beginPath();
+      g.ellipse(faceX, mouthY + 1.6, 11, 4.2, 0, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      g.fillStyle = "rgba(92,58,46,0.10)";
+      g.beginPath();
+      g.ellipse(faceX, S * 0.70, 86, 100, 0, 0, Math.PI * 2);
+      g.fill();
+      [-1, 1].forEach((sign) => {
+        const cx = faceX + sign * 46;
+        g.fillStyle = "rgba(96,58,46,0.22)";
+        g.beginPath();
+        g.ellipse(cx, eyeY + 6, 24, 11, 0, 0, Math.PI * 2);
+        g.fill();
+        almond(cx, eyeY, 24, 13, "#f7f2ea");
+        almond(cx + sign * 0.6, eyeY + 0.5, 9.4, 9.2, "#2a4636");
+        almond(cx + sign * 0.6, eyeY + 0.5, 4.2, 4.2, "#12100e");
+        almond(cx + sign * 2.4, eyeY - 2.2, 1.8, 1.8, "rgba(255,255,255,0.92)");
+        g.strokeStyle = "rgba(62,38,30,0.7)";
+        g.lineWidth = 1.8;
+        g.beginPath();
+        g.ellipse(cx, eyeY, 18, 9, 0, 0, Math.PI * 2);
+        g.stroke();
+        g.strokeStyle = "#2a1a14";
+        g.lineWidth = 3.4;
+        g.beginPath();
+        g.moveTo(cx - 18, eyeY - 16);
+        g.quadraticCurveTo(cx, eyeY - 22, cx + 18, eyeY - 14);
+        g.stroke();
+      });
+      g.fillStyle = "rgba(132,84,66,0.34)";
+      g.beginPath();
+      g.moveTo(faceX, S * 0.640);
+      g.quadraticCurveTo(faceX + 11, S * 0.728, faceX, S * 0.762);
+      g.quadraticCurveTo(faceX - 11, S * 0.728, faceX, S * 0.640);
+      g.fill();
+      almond(faceX - 7, S * 0.756, 3.6, 2.1, "rgba(70,40,34,0.55)");
+      almond(faceX + 7, S * 0.756, 3.6, 2.1, "rgba(70,40,34,0.55)");
+      g.fillStyle = "#8a403c";
+      g.beginPath();
+      g.ellipse(faceX, mouthY, 20, 6.2, 0, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "rgba(62,30,28,0.78)";
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.moveTo(faceX - 13, mouthY);
+      g.quadraticCurveTo(faceX, mouthY + 2.2, faceX + 13, mouthY);
+      g.stroke();
+      g.fillStyle = "rgba(72,46,38,0.14)";
+      g.beginPath();
+      g.ellipse(faceX, S * 0.848, 22, 8, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    const tex = finishTexture(c);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(1, 1);
+    return tex;
+  }
+
+  function paintCashBill() {
+    const c = document.createElement("canvas");
+    c.width = 128;
+    c.height = 64;
+    const g = c.getContext("2d");
+    g.fillStyle = "#7fbf62";
+    g.fillRect(0, 0, 128, 64);
+    g.fillStyle = "#5ea348";
+    g.fillRect(3, 3, 122, 58);
+    g.strokeStyle = "#1f6a32";
+    g.lineWidth = 2.4;
+    g.strokeRect(5, 5, 118, 54);
+    g.strokeStyle = "#3d8a48";
+    g.lineWidth = 1;
+    g.strokeRect(8, 8, 112, 48);
+    g.fillStyle = "#1a5c2c";
+    g.font = "bold 20px sans-serif";
+    g.fillText("100", 46, 28);
+    g.font = "bold 9px sans-serif";
+    g.fillText("100", 8, 16);
+    g.fillText("100", 100, 56);
+    g.fillStyle = "#2f7a3a";
+    g.beginPath();
+    g.ellipse(64, 40, 13, 15, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#d7efb4";
+    g.beginPath();
+    g.ellipse(64, 40, 8, 10, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#1f6a32";
+    g.font = "bold 8px sans-serif";
+    g.fillText("FEDERAL", 42, 56);
+    return finishTexture(c);
   }
 
   function paintRoof() {
@@ -5521,7 +5850,7 @@ function boot(THREE) {
     group.updateMatrixWorld(true);
     const meshes = [];
     group.traverse((obj) => {
-      if (obj.isMesh && !obj.isInstancedMesh && obj.parent === group) meshes.push(obj);
+      if (obj.isMesh && !obj.isSkinnedMesh && !obj.isInstancedMesh && obj.parent === group) meshes.push(obj);
     });
     const buckets = new Map();
     for (let m = 0; m < meshes.length; m++) {
@@ -6850,7 +7179,7 @@ function boot(THREE) {
     const grab = Math.min(1, cutT / 0.7);
     const lift = Math.max(0, Math.min(1, (cutT - 0.7) / 0.7));
     const fling = Math.max(0, Math.min(1, (cutT - 1.55) / 0.85));
-    const restY = 1.292;
+    const restY = 1.278;
     const restZ = -0.23;
     const half = 0.83;
     const frontZ = restZ + half;
@@ -7086,14 +7415,13 @@ function boot(THREE) {
       hero.rotation.x = 0.28;
       hero.rotation.z = side * 0.12;
     } else if (storyPhase === "roof" || storyPhase === "driver") {
-      const crouch = storyPhase === "roof" ? 1 : 0.35;
-      setJoint("chest", 0.72 * crouch, 0, 0);
-      setJoint("hipL", -1.42 * crouch, 0, 0.1);
-      setJoint("hipR", -1.32 * crouch, 0, -0.1);
-      setJoint("kneeL", 1.92 * crouch, 0, 0);
-      setJoint("kneeR", 1.82 * crouch, 0, 0);
+      const crouch = storyPhase === "roof" ? 0.58 : 0.35;
+      setJoint("chest", 0.42 * crouch, 0, 0);
+      setJoint("hipL", -1.18 * crouch, 0, 0.1);
+      setJoint("hipR", -1.10 * crouch, 0, -0.1);
+      setJoint("kneeL", 1.62 * crouch, 0, 0);
+      setJoint("kneeR", 1.54 * crouch, 0, 0);
       hero.rotation.y = story.carYaw;
-      if (storyPhase === "roof") hero.position.y -= 0.34;
       if (punchT > 0 && storyPhase === "roof") {
         const u = 1 - punchT / 0.72;
         const swing = Math.sin(Math.min(1, u * 1.05 + 0.18) * Math.PI);
@@ -7121,8 +7449,21 @@ function boot(THREE) {
         setJoint("shoulderR", -0.72, -0.2, -0.36);
         setJoint("elbowL", -0.82, 0, 0);
         setJoint("elbowR", -0.82, 0, 0);
-        setJoint("head", 0.28, 0, 0);
-        hero.rotation.x = 0.38;
+        setJoint("head", 0.16, 0, 0);
+        hero.rotation.x = 0.16;
+      }
+      if (storyPhase === "roof" && story && story.car) {
+        hero.updateMatrixWorld(true);
+        const plantL = hero.userData.joints.footL || hero.userData.joints.ankleL;
+        const plantR = hero.userData.joints.footR || hero.userData.joints.ankleR;
+        if (plantL && plantR) {
+          const left = plantL.getWorldPosition(new THREE.Vector3());
+          const right = plantR.getWorldPosition(new THREE.Vector3());
+          const roof = story.car.localToWorld(new THREE.Vector3(0.0, 1.392, -0.23));
+          hero.position.x += roof.x - (left.x + right.x) * 0.5;
+          hero.position.z += roof.z - (left.z + right.z) * 0.5;
+          hero.position.y += roof.y - Math.min(left.y, right.y) + 0.004;
+        }
       }
     } else if (punchT > 0) {
       const u = 1 - punchT / 0.38;
@@ -7194,10 +7535,192 @@ function boot(THREE) {
     const paint = new THREE.MeshStandardMaterial({ color: 0xb41422, roughness: 0.28, metalness: 0.42, emissive: 0x2a060c, emissiveIntensity: 0.08 });
     const darkPaint = new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.42, metalness: 0.28 });
     const chrome = new THREE.MeshStandardMaterial({ color: 0xc5ccd2, roughness: 0.22, metalness: 0.78 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.46, 4.18), paint);
-    body.position.y = 0.52;
-    const rocker = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.12, 3.95), darkPaint);
-    rocker.position.y = 0.28;
+    function crownedRoof(w, h, d, rise) {
+      const geo = new THREE.BoxGeometry(w, h, d, 28, 4, 24);
+      const pos = geo.attributes.position;
+      const hw = w * 0.5;
+      const hd = d * 0.5;
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        const y = pos.getY(i);
+        let z = pos.getZ(i);
+        const nx = Math.min(1, Math.abs(x) / hw);
+        const nz = Math.min(1, Math.abs(z) / hd);
+        const crown = rise * (1 - nx * nx * 0.92) * (1 - nz * nz * 0.18);
+        const edgeDrop = rise * 0.38 * Math.pow(nx, 2.4) + rise * 0.16 * Math.pow(nz, 2.2);
+        pos.setY(i, y + (y >= 0 ? crown - edgeDrop : crown * 0.12 - edgeDrop * 0.2));
+        if (nx > 0.78) x *= 1 - (nx - 0.78) * 0.55;
+        if (nz > 0.82) z *= 1 - (nz - 0.82) * 0.42;
+        pos.setX(i, x);
+        pos.setZ(i, z);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+    function curvedGlass(w, h, bend) {
+      const geo = new THREE.PlaneGeometry(w, h, 14, 8);
+      const pos = geo.attributes.position;
+      const hw = w * 0.5;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        pos.setZ(i, -bend * (x / hw) * (x / hw));
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+    function roundBox(w, h, d, radius, segs) {
+      const geo = new THREE.BoxGeometry(w, h, d, segs || 5, Math.max(2, (segs || 5) - 2), segs || 6);
+      const pos = geo.attributes.position;
+      const hw = w * 0.5;
+      const hh = h * 0.5;
+      const hd = d * 0.5;
+      const r = Math.min(radius, hw * 0.92, hh * 0.92, hd * 0.92);
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        let y = pos.getY(i);
+        let z = pos.getZ(i);
+        const cx = Math.max(0, Math.abs(x) - (hw - r));
+        const cy = Math.max(0, Math.abs(y) - (hh - r));
+        const cz = Math.max(0, Math.abs(z) - (hd - r));
+        const len = Math.hypot(cx, cy, cz);
+        if (len > 0.0001) {
+          const s = r / len;
+          x = Math.sign(x || 1) * ((hw - r) + cx * s);
+          y = Math.sign(y || 1) * ((hh - r) + cy * s);
+          z = Math.sign(z || 1) * ((hd - r) + cz * s);
+        }
+        pos.setXYZ(i, x, y, z);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+    function keepLook(mesh) {
+      mesh.userData.keepMaterial = true;
+      return mesh;
+    }
+    function loftMuscleCar() {
+      const sections = [
+        { z: 2.42, hw: 0.88, yb: 0.20, belt: 0.64, top: 0.70, tw: 0.82, n: 4.0 },
+        { z: 2.28, hw: 0.91, yb: 0.17, belt: 0.70, top: 0.76, tw: 0.85, n: 3.7 },
+        { z: 2.08, hw: 0.94, yb: 0.16, belt: 0.75, top: 0.80, tw: 0.87, n: 3.4 },
+        { z: 1.82, hw: 0.96, yb: 0.16, belt: 0.78, top: 0.83, tw: 0.88, n: 3.2 },
+        { z: 1.54, hw: 0.97, yb: 0.16, belt: 0.80, top: 0.84, tw: 0.90, n: 3.1 },
+        { z: 1.38, hw: 0.99, yb: 0.16, belt: 0.80, top: 0.84, tw: 0.90, n: 3.1 },
+        { z: 1.28, hw: 1.00, yb: 0.16, belt: 0.80, top: 0.84, tw: 0.90, n: 3.1 },
+        { z: 1.18, hw: 0.99, yb: 0.16, belt: 0.81, top: 0.85, tw: 0.89, n: 3.1 },
+        { z: 0.98, hw: 0.96, yb: 0.16, belt: 0.84, top: 0.88, tw: 0.88, n: 3.2 },
+        { z: 0.70, hw: 0.94, yb: 0.16, belt: 0.88, top: 0.92, tw: 0.86, n: 3.2 },
+        { z: 0.42, hw: 0.93, yb: 0.16, belt: 0.90, top: 0.94, tw: 0.84, n: 3.2 },
+        { z: 0.16, hw: 0.92, yb: 0.16, belt: 0.91, top: 0.94, tw: 0.82, n: 3.2 },
+        { z: -0.18, hw: 0.92, yb: 0.16, belt: 0.91, top: 0.94, tw: 0.82, n: 3.2 },
+        { z: -0.52, hw: 0.93, yb: 0.16, belt: 0.90, top: 0.93, tw: 0.83, n: 3.2 },
+        { z: -0.82, hw: 0.94, yb: 0.16, belt: 0.89, top: 0.92, tw: 0.84, n: 3.2 },
+        { z: -1.02, hw: 0.96, yb: 0.16, belt: 0.86, top: 0.90, tw: 0.86, n: 3.2 },
+        { z: -1.18, hw: 0.98, yb: 0.16, belt: 0.83, top: 0.86, tw: 0.88, n: 3.2 },
+        { z: -1.28, hw: 1.00, yb: 0.16, belt: 0.81, top: 0.84, tw: 0.90, n: 3.2 },
+        { z: -1.38, hw: 0.99, yb: 0.16, belt: 0.80, top: 0.84, tw: 0.89, n: 3.2 },
+        { z: -1.58, hw: 0.96, yb: 0.16, belt: 0.79, top: 0.83, tw: 0.87, n: 3.3 },
+        { z: -1.86, hw: 0.94, yb: 0.16, belt: 0.77, top: 0.81, tw: 0.85, n: 3.4 },
+        { z: -2.10, hw: 0.91, yb: 0.17, belt: 0.74, top: 0.78, tw: 0.82, n: 3.6 },
+        { z: -2.28, hw: 0.88, yb: 0.18, belt: 0.70, top: 0.74, tw: 0.80, n: 3.8 },
+        { z: -2.42, hw: 0.85, yb: 0.20, belt: 0.66, top: 0.71, tw: 0.78, n: 4.0 }
+      ];
+      const profile = 80;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+      function ringAngle(i) {
+        return (i / profile) * Math.PI * 2 - Math.PI * 0.5;
+      }
+      function inCabin(z) {
+        return z <= 0.40 && z >= -0.98;
+      }
+      function isCabinTop(sec, i) {
+        const p = ringPoint(sec, i);
+        return p[1] >= sec.top - 0.038 && Math.abs(p[0]) < 0.74;
+      }
+      function applyArch(x, y, z, hw) {
+        const side = Math.min(1, Math.abs(x) / Math.max(0.22, hw));
+        if (side < 0.56 || y > 0.78) return [x, y];
+        const wells = [1.28, -1.28];
+        let ny = y;
+        for (let w = 0; w < wells.length; w++) {
+          const dz = z - wells[w];
+          const radius = 0.42;
+          if (Math.abs(dz) >= radius) continue;
+          const archY = 0.30 + Math.sqrt(Math.max(0, radius * radius - dz * dz));
+          if (ny < archY) {
+            const t = Math.pow((side - 0.56) / 0.44, 0.85);
+            ny += (archY - ny) * t;
+          }
+        }
+        return [x, ny];
+      }
+      function ringPoint(sec, i) {
+        const a = ringAngle(i);
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const n = sec.n || 3.6;
+        const hw = sec.hw;
+        const yb = sec.yb;
+        const top = sec.top;
+        const mid = (yb + top) * 0.5;
+        const hh = Math.max(0.08, (top - yb) * 0.5);
+        const sx = Math.sign(ca || 1) * Math.pow(Math.abs(ca), 2 / n);
+        const sy = Math.sign(sa || 1) * Math.pow(Math.abs(sa), 2 / n);
+        let x = sx * hw;
+        let y = mid + sy * hh;
+        if (sa > 0.08) {
+          const crown = (sa - 0.08) / 0.92;
+          x *= 1 - crown * (1 - sec.tw / Math.max(0.2, sec.hw)) * 0.42;
+          y += crown * 0.012 * (1 - Math.min(1, Math.abs(x) / Math.max(0.2, sec.tw)));
+        }
+        const arched = applyArch(x, y, sec.z, hw);
+        return [arched[0], arched[1], sec.z];
+      }
+      for (let s = 0; s < sections.length; s++) {
+        for (let i = 0; i <= profile; i++) {
+          const p = ringPoint(sections[s], i % profile);
+          positions.push(p[0], p[1], p[2]);
+          uvs.push(i / profile, s / (sections.length - 1));
+        }
+      }
+      for (let s = 0; s < sections.length - 1; s++) {
+        const cabinBand = inCabin(sections[s].z) && inCabin(sections[s + 1].z);
+        for (let i = 0; i < profile; i++) {
+          if (cabinBand && isCabinTop(sections[s], i) && isCabinTop(sections[s], i + 1) && isCabinTop(sections[s + 1], i) && isCabinTop(sections[s + 1], i + 1)) continue;
+          const a = s * (profile + 1) + i;
+          const b = a + profile + 1;
+          indices.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
+      const nose = positions.length / 3;
+      positions.push(0, 0.46, sections[0].z);
+      uvs.push(0.5, 0);
+      for (let i = 0; i < profile; i++) indices.push(nose, i, i + 1);
+      const tailStart = (sections.length - 1) * (profile + 1);
+      const tail = positions.length / 3;
+      positions.push(0, 0.46, sections[sections.length - 1].z);
+      uvs.push(0.5, 1);
+      for (let i = 0; i < profile; i++) indices.push(tail, tailStart + i + 1, tailStart + i);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+    const body = keepLook(new THREE.Mesh(loftMuscleCar(), paint));
+    const rocker = keepLook(new THREE.Mesh(roundBox(1.46, 0.045, 2.86, 0.020, 8), darkPaint));
+    rocker.position.y = 0.22;
+    const cabinLipF = keepLook(new THREE.Mesh(roundBox(1.40, 0.028, 0.046, 0.012, 8), paint));
+    cabinLipF.position.set(0, 0.928, 0.40);
+    const cabinLipB = keepLook(new THREE.Mesh(roundBox(1.40, 0.028, 0.046, 0.012, 8), paint));
+    cabinLipB.position.set(0, 0.922, -0.98);
+    const cabinLipL = keepLook(new THREE.Mesh(roundBox(0.046, 0.028, 1.40, 0.012, 8), paint));
+    cabinLipL.position.set(-0.70, 0.925, -0.29);
+    const cabinLipR = cabinLipL.clone();
+    cabinLipR.position.x = 0.70;
     function matchBodyPaint(mesh) {
       const geo = mesh.geometry;
       const count = geo.attributes.position.count;
@@ -7216,112 +7739,139 @@ function boot(THREE) {
       mesh.userData.baseMat = mesh.material;
     }
     const cabin = new THREE.Group();
-    const beltL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 1.72), paint);
-    beltL.position.set(-0.74, 0.86, -0.22);
+    const beltL = new THREE.Mesh(roundBox(0.042, 0.055, 1.62, 0.018, 10), paint);
+    beltL.position.set(-0.74, 0.948, -0.22);
     const beltR = beltL.clone();
     beltR.position.x = 0.74;
-    const pillarFL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.08), paint);
-    pillarFL.position.set(-0.7, 1.04, 0.52);
-    pillarFL.rotation.x = -0.42;
+    const pillarFL = new THREE.Mesh(roundBox(0.046, 0.40, 0.046, 0.018, 10), paint);
+    pillarFL.position.set(-0.66, 1.10, 0.48);
+    pillarFL.rotation.x = -0.58;
     const pillarFR = pillarFL.clone();
-    pillarFR.position.x = 0.7;
-    const pillarBL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.4, 0.08), paint);
-    pillarBL.position.set(-0.7, 1.04, -0.98);
-    pillarBL.rotation.x = 0.28;
+    pillarFR.position.x = 0.66;
+    const pillarBL = new THREE.Mesh(roundBox(0.046, 0.38, 0.046, 0.018, 10), paint);
+    pillarBL.position.set(-0.66, 1.09, -0.94);
+    pillarBL.rotation.x = 0.34;
     const pillarBR = pillarBL.clone();
-    pillarBR.position.x = 0.7;
-    const headerF = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.07, 0.08), paint);
-    headerF.position.set(0, 1.2, 0.54);
-    const headerB = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.07, 0.08), paint);
-    headerB.position.set(0, 1.2, -1.0);
-    const cabinRailL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 1.58), paint);
-    cabinRailL.position.set(-0.76, 1.2, -0.23);
+    pillarBR.position.x = 0.66;
+    const headerF = new THREE.Mesh(roundBox(1.34, 0.034, 0.058, 0.014, 10), paint);
+    headerF.position.set(0, 1.268, 0.46);
+    const headerB = new THREE.Mesh(roundBox(1.34, 0.034, 0.058, 0.014, 10), paint);
+    headerB.position.set(0, 1.268, -0.94);
+    const cabinRailL = new THREE.Mesh(roundBox(0.036, 0.028, 1.40, 0.012, 10), paint);
+    cabinRailL.position.set(-0.68, 1.268, -0.24);
     const cabinRailR = cabinRailL.clone();
-    cabinRailR.position.x = 0.76;
-    cabin.add(beltL, beltR, pillarFL, pillarFR, pillarBL, pillarBR, headerF, headerB, cabinRailL, cabinRailR);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 1.66), paint);
-    roof.position.set(0, 1.292, -0.23);
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.08, 1.72), paint);
-    hood.position.set(0, 0.78, 1.22);
-    hood.rotation.x = -0.10;
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.12, 0.42), paint);
-    nose.position.set(0, 0.5, 2.02);
-    nose.rotation.x = -0.12;
-    const trunk = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.1, 0.92), paint);
-    trunk.position.set(0, 0.8, -1.52);
-    const hatch = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.06, 0.55), paint);
-    hatch.position.set(0, 0.98, -1.28);
-    hatch.rotation.x = 0.42;
-    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.045, 0.22), paint);
-    spoiler.position.set(0, 1.12, -1.92);
-    const spoilerL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.08), paint);
-    spoilerL.position.set(-0.58, 1.04, -1.88);
-    const spoilerR = spoilerL.clone();
-    spoilerR.position.x = 0.58;
-    const exhaustL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.18, 10), chrome);
-    exhaustL.rotation.x = Math.PI / 2;
-    exhaustL.position.set(-0.34, 0.28, -2.12);
-    const exhaustR = exhaustL.clone();
-    exhaustR.position.x = 0.34;
-    const fenderL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.28, 1.12), paint);
-    fenderL.position.set(-0.9, 0.54, 1.22);
-    const fenderR = fenderL.clone();
-    fenderR.position.x = 0.9;
-    const fenderRL = fenderL.clone();
-    fenderRL.position.z = -1.22;
-    const fenderRR = fenderR.clone();
-    fenderRR.position.z = -1.22;
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x8ebfd0, roughness: 0.06, metalness: 0.18, transparent: true, opacity: 0.16 });
-    const rearGlassMat = new THREE.MeshStandardMaterial({ color: 0x7eafc4, roughness: 0.06, metalness: 0.18, transparent: true, opacity: 0.32 });
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.34, 0.05), glassMat);
-    glass.position.set(0, 0.98, 0.52);
-    glass.rotation.x = -0.52;
-    glass.userData.keepMaterial = true;
-    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.32, 0.04), rearGlassMat);
-    rearGlass.position.set(0, 1.04, -1.04);
-    rearGlass.rotation.x = 0.34;
-    rearGlass.userData.keepMaterial = true;
-    const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.32, 1.38), glassMat);
-    sideL.position.set(-0.76, 1.04, -0.2);
-    sideL.userData.keepMaterial = true;
-    const sideR = sideL.clone();
-    sideR.position.x = 0.76;
-    sideR.userData.keepMaterial = true;
-    const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.14, 0.14), darkPaint);
-    bumper.position.set(0, 0.3, 2.12);
-    const rearBumper = bumper.clone();
-    rearBumper.position.z = -2.12;
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.14, 0.06), darkPaint);
-    grille.position.set(0, 0.52, 2.1);
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.15, 0.03), new THREE.MeshStandardMaterial({ color: 0xf2e6a8, roughness: 0.45 }));
-    plate.position.set(0, 0.44, -2.16);
-    const headL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.06), new THREE.MeshBasicMaterial({ color: 0xfff6d2 }));
-    headL.position.set(-0.54, 0.56, 2.1);
-    const headR = headL.clone();
-    headR.position.x = 0.54;
-    const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.1, 0.06), new THREE.MeshBasicMaterial({ color: 0xff2a2a }));
-    tailL.position.set(-0.56, 0.58, -2.1);
-    const tailR = tailL.clone();
-    tailR.position.x = 0.56;
-    const mirrorL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.1), paint);
-    mirrorL.position.set(-0.92, 0.94, 0.5);
+    cabinRailR.position.x = 0.68;
+    const mirrorL = keepLook(new THREE.Mesh(roundBox(0.10, 0.05, 0.07, 0.016, 4), paint));
+    mirrorL.position.set(-0.86, 0.98, 0.40);
     const mirrorR = mirrorL.clone();
-    mirrorR.position.x = 0.92;
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x121212, roughness: 0.78 });
-    const rimMat = new THREE.MeshStandardMaterial({ color: 0xb0b8c0, roughness: 0.24, metalness: 0.74 });
+    mirrorR.position.x = 0.86;
+    cabin.add(beltL, beltR, pillarFL, pillarFR, pillarBL, pillarBR, headerF, headerB, cabinRailL, cabinRailR, mirrorL, mirrorR);
+    const roof = new THREE.Mesh(crownedRoof(1.40, 0.036, 1.44, 0.11), paint);
+    roof.position.set(0, 1.278, -0.23);
+    const hoodScoop = keepLook(new THREE.Mesh(roundBox(0.18, 0.014, 0.70, 0.012, 12), paint));
+    hoodScoop.position.set(0, 0.848, 1.18);
+    const cowl = keepLook(new THREE.Mesh(roundBox(1.36, 0.032, 0.14, 0.014, 8), paint));
+    cowl.position.set(0, 0.918, 0.46);
+    const exhaustL = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.044, 0.12, 14), chrome));
+    exhaustL.rotation.x = Math.PI / 2;
+    exhaustL.position.set(-0.28, 0.26, -2.38);
+    const exhaustR = exhaustL.clone();
+    exhaustR.position.x = 0.28;
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x8eb4c4, roughness: 0.08, metalness: 0.18, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
+    const rearGlassMat = new THREE.MeshStandardMaterial({ color: 0x7aa0b0, roughness: 0.08, metalness: 0.16, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
+    const glassGroup = new THREE.Group();
+    const glass = keepLook(new THREE.Mesh(curvedGlass(1.22, 0.46, 0.12), glassMat));
+    glass.position.set(0, 1.10, 0.46);
+    glass.rotation.x = -0.58;
+    const rearGlass = keepLook(new THREE.Mesh(curvedGlass(1.16, 0.36, 0.08), rearGlassMat));
+    rearGlass.position.set(0, 1.10, -0.94);
+    rearGlass.rotation.x = 0.40;
+    rearGlass.rotation.y = Math.PI;
+    const sideL = keepLook(new THREE.Mesh(curvedGlass(1.12, 0.32, 0.055), glassMat));
+    sideL.position.set(-0.72, 1.10, -0.24);
+    sideL.rotation.y = -Math.PI / 2;
+    const sideR = keepLook(new THREE.Mesh(curvedGlass(1.12, 0.32, 0.055), glassMat));
+    sideR.position.set(0.72, 1.10, -0.24);
+    sideR.rotation.y = Math.PI / 2;
+    glassGroup.add(glass, rearGlass, sideL, sideR);
+    const nosePanel = keepLook(new THREE.Mesh(roundBox(1.52, 0.30, 0.07, 0.03, 12), paint));
+    nosePanel.position.set(0, 0.43, 2.44);
+    const bumper = keepLook(new THREE.Mesh(roundBox(1.58, 0.08, 0.08, 0.028, 12), paint));
+    bumper.position.set(0, 0.28, 2.46);
+    const bumperChrome = keepLook(new THREE.Mesh(roundBox(1.28, 0.012, 0.014, 0.005, 8), chrome));
+    bumperChrome.position.set(0, 0.28, 2.492);
+    const rearBumper = keepLook(new THREE.Mesh(roundBox(1.52, 0.08, 0.08, 0.026, 12), paint));
+    rearBumper.position.set(0, 0.28, -2.46);
+    const rearChrome = keepLook(new THREE.Mesh(roundBox(1.22, 0.014, 0.014, 0.005, 5), chrome));
+    rearChrome.position.set(0, 0.28, -2.492);
+    const grille = keepLook(new THREE.Mesh(roundBox(0.58, 0.14, 0.03, 0.012, 6), darkPaint));
+    grille.position.set(0, 0.45, 2.468);
+    const grilleSlatMat = new THREE.MeshStandardMaterial({ color: 0x2a2e32, roughness: 0.38, metalness: 0.55 });
+    const slats = [];
+    for (let s = 0; s < 7; s++) {
+      const slat = keepLook(new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.12, 0.010), grilleSlatMat));
+      slat.position.set(-0.22 + s * 0.074, 0.45, 2.482);
+      slats.push(slat);
+    }
+    const grilleBar = keepLook(new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.012, 0.010), chrome));
+    grilleBar.position.set(0, 0.45, 2.488);
+    slats.push(grilleBar);
+    const plate = keepLook(new THREE.Mesh(roundBox(0.28, 0.08, 0.012, 0.008, 4), new THREE.MeshStandardMaterial({ color: 0xe8dca0, roughness: 0.48 })));
+    plate.position.set(0, 0.38, -2.46);
+    const lampHousing = new THREE.MeshStandardMaterial({ color: 0x1c2024, roughness: 0.34, metalness: 0.55 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xfff6dc, emissive: 0xffe7b4, emissiveIntensity: 0.72, roughness: 0.10, metalness: 0.08 });
+    const tailMat = new THREE.MeshStandardMaterial({ color: 0xd41820, emissive: 0xff2a22, emissiveIntensity: 0.70, roughness: 0.14, metalness: 0.08 });
+    function lamp(mat, x, y, z, w, h) {
+      const sign = z > 0 ? 1 : -1;
+      const housing = keepLook(new THREE.Mesh(roundBox(w * 1.12, h * 1.16, 0.042, 0.016, 10), lampHousing));
+      housing.position.set(x, y, z - sign * 0.018);
+      const bezel = keepLook(new THREE.Mesh(roundBox(w * 1.04, h * 1.06, 0.014, 0.012, 10), chrome));
+      bezel.position.set(x, y, z + sign * 0.002);
+      const lens = keepLook(new THREE.Mesh(roundBox(w * 0.90, h * 0.82, 0.016, 0.010, 10), mat));
+      lens.position.set(x, y, z + sign * 0.010);
+      return [housing, bezel, lens];
+    }
+    const heads = lamp(headMat, -0.50, 0.48, 2.47, 0.26, 0.10).concat(lamp(headMat, 0.50, 0.48, 2.47, 0.26, 0.10));
+    const tails = lamp(tailMat, -0.48, 0.50, -2.45, 0.28, 0.09).concat(lamp(tailMat, 0.48, 0.50, -2.45, 0.28, 0.09));
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.88, metalness: 0.04 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0x2c3136, roughness: 0.34, metalness: 0.72 });
+    const wellMat = new THREE.MeshStandardMaterial({ color: 0x0a0c0e, roughness: 0.94 });
+    const spokeMat = new THREE.MeshStandardMaterial({ color: 0xb7c0c8, roughness: 0.26, metalness: 0.8 });
     const wheels = [];
-    [[-0.92, 1.28], [0.92, 1.28], [-0.92, -1.28], [0.92, -1.28]].forEach((p) => {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.26, 22), wheelMat);
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(p[0], 0.36, p[1]);
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.28, 16), rimMat);
-      rim.rotation.z = Math.PI / 2;
-      rim.position.set(p[0], 0.36, p[1]);
-      wheels.push(wheel, rim);
+    [[-0.78, 1.28], [0.78, 1.28], [-0.78, -1.28], [0.78, -1.28]].forEach((p) => {
+      const well = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 28, 1, true), wellMat));
+      well.rotation.z = Math.PI / 2;
+      well.position.set(p[0] * 0.72, 0.34, p[1]);
+      const liner = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.332, 0.332, 0.06, 24, 1, true), wellMat));
+      liner.rotation.z = Math.PI / 2;
+      liner.position.set(p[0] > 0 ? 0.90 : -0.90, 0.34, p[1]);
+      const tire = keepLook(new THREE.Mesh(new THREE.TorusGeometry(0.236, 0.078, 14, 32), wheelMat));
+      tire.rotation.y = Math.PI / 2;
+      tire.position.set(p[0], 0.32, p[1]);
+      const barrel = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.188, 0.188, 0.15, 22), rimMat));
+      barrel.rotation.z = Math.PI / 2;
+      barrel.position.set(p[0], 0.32, p[1]);
+      const face = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.158, 0.158, 0.026, 22), rimMat));
+      face.rotation.z = Math.PI / 2;
+      face.position.set(p[0] > 0 ? p[0] + 0.078 : p[0] - 0.078, 0.32, p[1]);
+      const lipRing = keepLook(new THREE.Mesh(new THREE.TorusGeometry(0.176, 0.011, 8, 22), chrome));
+      lipRing.rotation.y = Math.PI / 2;
+      lipRing.position.set(p[0] > 0 ? p[0] + 0.090 : p[0] - 0.090, 0.32, p[1]);
+      const hub = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.040, 0.040, 0.046, 14), chrome));
+      hub.rotation.z = Math.PI / 2;
+      hub.position.set(p[0] > 0 ? p[0] + 0.092 : p[0] - 0.092, 0.32, p[1]);
+      wheels.push(well, liner, tire, barrel, face, lipRing, hub);
+      for (let sp = 0; sp < 5; sp++) {
+        const spoke = keepLook(new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.132, 0.024), spokeMat));
+        spoke.position.set(p[0] > 0 ? p[0] + 0.094 : p[0] - 0.094, 0.32, p[1]);
+        spoke.rotation.x = (sp / 5) * Math.PI * 2;
+        wheels.push(spoke);
+      }
     });
-    car.add(body, rocker, hood, nose, trunk, hatch, spoiler, spoilerL, spoilerR, exhaustL, exhaustR, fenderL, fenderR, fenderRL, fenderRR, glass, rearGlass, sideL, sideR, bumper, rearBumper, grille, plate, headL, headR, tailL, tailR, mirrorL, mirrorR, ...wheels);
+    car.add(body, rocker, cabinLipF, cabinLipB, cabinLipL, cabinLipR, hoodScoop, cowl, nosePanel, exhaustL, exhaustR, bumper, bumperChrome, rearBumper, rearChrome, grille, plate, ...slats, ...heads, ...tails, ...wheels);
     bakeMeshColors(car);
     mergeGroupMeshes(car);
+    car.add(glassGroup);
     car.scale.setScalar(1.28);
     car.visible = false;
     group.add(car);
@@ -7332,70 +7882,78 @@ function boot(THREE) {
     cabinGroup.visible = true;
     car.add(cabinGroup);
     const interior = new THREE.Group();
-    const seatMat = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.78 });
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.06, 2.35), new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.86 }));
-    floor.position.set(0, 0.62, -0.18);
-    const seatFL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.46), seatMat);
+    const seatMat = new THREE.MeshStandardMaterial({ color: 0x1c1816, roughness: 0.78, metalness: 0.04 });
+    const dashMat = new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.55, metalness: 0.12 });
+    const tubMat = new THREE.MeshStandardMaterial({ color: 0x241e1a, roughness: 0.88, metalness: 0.03 });
+    const floor = new THREE.Mesh(roundBox(1.32, 0.05, 1.58, 0.02, 4), tubMat);
+    floor.position.set(0, 0.30, -0.26);
+    const tubL = new THREE.Mesh(roundBox(0.04, 0.46, 1.52, 0.012, 4), tubMat);
+    tubL.position.set(-0.66, 0.52, -0.26);
+    const tubR = tubL.clone();
+    tubR.position.x = 0.66;
+    const tubF = new THREE.Mesh(roundBox(1.30, 0.44, 0.04, 0.012, 4), tubMat);
+    tubF.position.set(0, 0.52, 0.48);
+    const tubB = new THREE.Mesh(roundBox(1.30, 0.44, 0.04, 0.012, 4), tubMat);
+    tubB.position.set(0, 0.52, -1.00);
+    const dash = new THREE.Mesh(roundBox(1.18, 0.12, 0.20, 0.03, 5), dashMat);
+    dash.position.set(0, 0.90, 0.42);
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.016, 8, 18), dashMat);
+    wheel.position.set(-0.32, 0.96, 0.38);
+    wheel.rotation.x = 1.15;
+    const seatFL = new THREE.Mesh(roundBox(0.40, 0.12, 0.44, 0.08, 10), seatMat);
     seatFL.position.set(-0.32, 0.74, 0.16);
     const seatFR = seatFL.clone();
     seatFR.position.x = 0.32;
-    const seatBackL = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.28, 0.1), seatMat);
-    seatBackL.position.set(-0.32, 0.88, -0.1);
+    const seatBackL = new THREE.Mesh(roundBox(0.38, 0.30, 0.09, 0.06, 10), seatMat);
+    seatBackL.position.set(-0.32, 0.90, -0.06);
+    seatBackL.rotation.x = -0.10;
     const seatBackR = seatBackL.clone();
     seatBackR.position.x = 0.32;
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.14, 0.52), seatMat);
+    const bench = new THREE.Mesh(roundBox(1.22, 0.12, 0.48, 0.08, 10), seatMat);
     bench.position.set(0, 0.74, -0.72);
-    const benchBack = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.38, 0.1), seatMat);
-    benchBack.position.set(0, 0.96, -0.98);
-    interior.add(floor, seatFL, seatFR, seatBackL, seatBackR, bench, benchBack);
+    const benchBack = new THREE.Mesh(roundBox(1.22, 0.28, 0.09, 0.06, 10), seatMat);
+    benchBack.position.set(0, 0.90, -0.98);
+    benchBack.rotation.x = 0.08;
+    interior.add(floor, tubL, tubR, tubF, tubB, dash, wheel, seatFL, seatFR, seatBackL, seatBackR, bench, benchBack);
     interior.visible = true;
     car.add(interior);
     const roofGroup = new THREE.Group();
     matchBodyPaint(roof);
-    const roofLip = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.042, 0.09), paint);
-    roofLip.position.set(0, -0.028, -0.82);
+    const roofLip = new THREE.Mesh(roundBox(1.44, 0.024, 0.040, 0.010, 8), paint);
+    roofLip.position.set(0, -0.026, -0.70);
     matchBodyPaint(roofLip);
-    const roofRailL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 1.68), paint);
-    roofRailL.position.set(-0.845, -0.018, 0);
+    const roofRailL = new THREE.Mesh(roundBox(0.030, 0.028, 1.42, 0.010, 8), paint);
+    roofRailL.position.set(-0.73, -0.016, 0);
     matchBodyPaint(roofRailL);
-    const roofRailR = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 1.68), paint);
-    roofRailR.position.set(0.845, -0.018, 0);
+    const roofRailR = roofRailL.clone();
+    roofRailR.position.x = 0.76;
     matchBodyPaint(roofRailR);
-    const roofRailF = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.07, 0.07), paint);
-    roofRailF.position.set(0, -0.018, 0.82);
-    matchBodyPaint(roofRailF);
-    const roofRailB = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.07, 0.07), paint);
-    roofRailB.position.set(0, -0.018, -0.82);
-    matchBodyPaint(roofRailB);
-    const roofCrown = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.022, 1.34), paint);
-    roofCrown.position.set(0, 0.068, 0);
-    matchBodyPaint(roofCrown);
-    const roofUnder = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.02, 1.52), paint);
+    const roofUnder = new THREE.Mesh(crownedRoof(1.34, 0.010, 1.34, 0.078), paint);
     matchBodyPaint(roofUnder);
-    roofUnder.position.set(0, -0.062, 0);
-    const roofSkirtL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.09, 1.62), paint);
-    roofSkirtL.position.set(-0.86, -0.04, 0);
-    matchBodyPaint(roofSkirtL);
-    const roofSkirtR = roofSkirtL.clone();
-    roofSkirtR.position.x = 0.86;
-    matchBodyPaint(roofSkirtR);
-    roof.add(roofRailL, roofRailR, roofRailF, roofRailB, roofCrown, roofUnder, roofLip, roofSkirtL, roofSkirtR);
+    roofUnder.position.set(0, -0.018, 0);
+    const headliner = new THREE.Mesh(
+      crownedRoof(1.28, 0.008, 1.28, 0.070),
+      new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.92, metalness: 0.02 })
+    );
+    headliner.userData.keepMaterial = true;
+    headliner.position.set(0, -0.042, 0);
+    roof.add(roofUnder, roofLip, roofRailL, roofRailR, headliner);
     roofGroup.add(roof);
     const roofGlow = new THREE.Group();
     const roofRimMat = new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.0, depthWrite: false });
-    const rimF = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.012, 0.012), roofRimMat);
-    rimF.position.set(0, 1.358, 0.6);
+    const rimF = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.010, 0.010), roofRimMat);
+    rimF.position.set(0, 1.336, 0.48);
     const rimB = rimF.clone();
-    rimB.position.z = -1.06;
-    const rimL = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 1.66), roofRimMat);
-    rimL.position.set(-0.86, 1.358, -0.23);
+    rimB.position.z = -0.94;
+    const rimL = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.010, 1.42), roofRimMat);
+    rimL.position.set(-0.74, 1.336, -0.23);
     const rimR = rimL.clone();
-    rimR.position.x = 0.86;
+    rimR.position.x = 0.72;
     const roofWash = new THREE.Mesh(
-      new THREE.BoxGeometry(1.54, 0.006, 1.5),
+      new THREE.BoxGeometry(1.46, 0.004, 1.42),
       new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.0, depthWrite: false })
     );
-    roofWash.position.set(0, 1.354, -0.23);
+    roofWash.position.set(0, 1.332, -0.23);
     roofGlow.add(rimF, rimB, rimL, rimR, roofWash);
     roofGlow.visible = false;
     roofGlow.userData.rimMat = roofRimMat;
@@ -7403,124 +7961,575 @@ function boot(THREE) {
     roofGroup.add(roofGlow);
     roofGroup.visible = true;
     car.add(roofGroup);
-    function makeCrook(jacket, pants, skinTone) {
+    function makeCrook(jacket, pants, skinTone, masked) {
       const crook = new THREE.Group();
-      const cloth = new THREE.MeshStandardMaterial({ color: jacket, roughness: 0.74 });
-      const skinMat = new THREE.MeshStandardMaterial({ color: skinTone, roughness: 0.58 });
-      const maskMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.62 });
-      const crookBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.26, 5, 10), cloth);
-      crookBody.position.y = 0.4;
-      const crookShoulder = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 0.16), cloth);
-      crookShoulder.position.y = 0.56;
-      const crookNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.07, 8), maskMat);
-      crookNeck.position.y = 0.64;
-      const crookHead = new THREE.Mesh(new THREE.SphereGeometry(0.112, 14, 12), skinMat);
-      crookHead.position.y = 0.76;
-      const crookMask = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.062, 0.07), maskMat);
-      crookMask.position.set(0, 0.792, 0.086);
-      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xf4efe4 });
-      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), eyeMat);
-      eyeL.position.set(-0.036, 0.778, 0.104);
-      const eyeR = eyeL.clone();
-      eyeR.position.x = 0.036;
-      const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.01, 0.012), new THREE.MeshBasicMaterial({ color: 0x2a221c }));
-      mouth.position.set(0, 0.724, 0.112);
-      const crookArmL = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.22, 4, 8), cloth);
-      crookArmL.position.set(-0.2, 0.38, 0.1);
-      crookArmL.rotation.z = 0.22;
-      crookArmL.rotation.x = -0.95;
-      const crookArmR = crookArmL.clone();
-      crookArmR.position.x = 0.2;
-      crookArmR.rotation.z = -0.22;
-      const crookLegL = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.2, 4, 8), new THREE.MeshStandardMaterial({ color: pants, roughness: 0.7 }));
-      crookLegL.position.set(-0.08, 0.15, 0.18);
-      crookLegL.rotation.x = 1.28;
-      const crookLegR = crookLegL.clone();
-      crookLegR.position.x = 0.08;
-      crook.add(crookBody, crookShoulder, crookNeck, crookHead, crookMask, eyeL, eyeR, mouth, crookArmL, crookArmR, crookLegL, crookLegR);
-      crook.scale.setScalar(1);
+      const jacketMap = paintClothWeave("#" + jacket.toString(16).padStart(6, "0"));
+      const pantsMap = paintClothWeave("#" + pants.toString(16).padStart(6, "0"));
+      const maskMap = paintCrookFace("#1c2228", true);
+      const faceMap = paintCrookFace("#" + skinTone.toString(16).padStart(6, "0"), false);
+      const gloveMap = paintClothWeave("#1c1a18");
+      const maskClothMap = paintClothWeave("#4e5964");
+      const shirtHex = masked ? "#2a3138" : "#3a2c26";
+      const shirtMap = paintClothWeave(shirtHex);
+      textures.push(jacketMap, pantsMap, maskMap, faceMap, gloveMap, shirtMap, maskClothMap);
+      const cloth = new THREE.MeshStandardMaterial({ map: jacketMap, color: 0xffffff, roughness: 0.68, metalness: masked ? 0.06 : 0.04, side: THREE.DoubleSide });
+      const pantMat = new THREE.MeshStandardMaterial({ map: pantsMap, color: 0xffffff, roughness: 0.78, metalness: 0.02, side: THREE.DoubleSide });
+      const shirtMat = new THREE.MeshStandardMaterial({ map: shirtMap, color: 0xffffff, roughness: 0.74, metalness: 0.02, side: THREE.DoubleSide });
+      const skinMat = new THREE.MeshStandardMaterial({ color: skinTone, roughness: 0.52, metalness: 0.02, side: THREE.DoubleSide });
+      const faceMat = new THREE.MeshStandardMaterial({ map: faceMap, color: 0xffffff, roughness: 0.52, metalness: 0.02, side: THREE.DoubleSide, emissive: 0x5a342c, emissiveIntensity: 0.08 });
+      const maskMat = new THREE.MeshStandardMaterial({ map: maskMap, color: 0xffffff, roughness: 0.78, metalness: 0.0, side: THREE.DoubleSide, emissive: 0x3a4654, emissiveIntensity: 0.22 });
+      const maskClothMat = new THREE.MeshStandardMaterial({ map: maskClothMap, color: 0x4a5560, roughness: 0.80, metalness: 0.0, side: THREE.DoubleSide, emissive: 0x2a343e, emissiveIntensity: 0.12 });
+      const gloveMat = new THREE.MeshStandardMaterial({ map: gloveMap, color: 0xffffff, roughness: 0.7, metalness: 0.04, side: THREE.DoubleSide });
+      const shoeMat = new THREE.MeshStandardMaterial({ color: 0x161412, roughness: 0.52, metalness: 0.1 });
+      const hairMat = new THREE.MeshStandardMaterial({ color: 0x1a120e, roughness: 0.78, metalness: 0.02 });
+      const collarMat = new THREE.MeshStandardMaterial({ map: jacketMap, color: 0xffffff, roughness: 0.72 });
+      const beltMat = new THREE.MeshStandardMaterial({ color: 0x1a1612, roughness: 0.55, metalness: 0.12 });
+      const buckleMat = new THREE.MeshStandardMaterial({ color: 0xb8a878, roughness: 0.32, metalness: 0.7 });
+      const zipMatCloth = new THREE.MeshStandardMaterial({ color: 0x8a9096, roughness: 0.28, metalness: 0.72 });
+      const bones = [];
+      const joints = {};
+      function bone(name, parent, x, y, z) {
+        const b = new THREE.Bone();
+        b.name = name;
+        b.position.set(x, y, z);
+        if (parent) parent.add(b);
+        bones.push(b);
+        joints[name] = b;
+        return b;
+      }
+      const pelvis = bone("pelvis", null, 0, 0.48, 0);
+      const chest = bone("chest", pelvis, 0, 0.20, 0);
+      const neck = bone("neck", chest, 0, 0.22, 0.012);
+      const head = bone("head", neck, 0, 0.12, 0.012);
+      bone("upperL", chest, -0.175, 0.12, 0);
+      bone("foreL", joints.upperL, -0.02, -0.25, 0.01);
+      bone("handL", joints.foreL, 0, -0.23, 0.012);
+      bone("upperR", chest, 0.175, 0.12, 0);
+      bone("foreR", joints.upperR, 0.02, -0.25, 0.01);
+      bone("handR", joints.foreR, 0, -0.23, 0.012);
+      bone("thighL", pelvis, -0.09, -0.04, 0);
+      bone("shinL", joints.thighL, 0, -0.27, 0);
+      bone("footL", joints.shinL, 0, -0.25, 0.03);
+      bone("thighR", pelvis, 0.09, -0.04, 0);
+      bone("shinR", joints.thighR, 0, -0.27, 0);
+      bone("footR", joints.shinR, 0, -0.25, 0.03);
+      const boneIndex = {};
+      for (let i = 0; i < bones.length; i++) boneIndex[bones[i].name] = i;
+      function makeBuf() { return { P: [], N: [], U: [], SI: [], SW: [], I: [] }; }
+      const bufs = { cloth: makeBuf(), pants: makeBuf(), skin: makeBuf(), face: makeBuf(), mask: makeBuf(), maskCloth: makeBuf(), shoe: makeBuf(), glove: makeBuf(), hair: makeBuf() };
+      function addLoft(part, rings, segs, boneA, boneB, shape, faceUv) {
+        const buf = bufs[part];
+        const start = buf.P.length / 3;
+        for (let r = 0; r < rings.length; r++) {
+          const ring = rings[r];
+          const t = rings.length === 1 ? 0 : r / (rings.length - 1);
+          for (let s = 0; s <= segs; s++) {
+            const a = (s / segs) * Math.PI * 2;
+            const cx = Math.cos(a);
+            const cz = Math.sin(a);
+            let rx = ring.rx;
+            let rz = ring.rz;
+            let ox = 0;
+            let oz = 0;
+            if (shape) {
+              const sh = shape(a, t);
+              rx *= sh.rx == null ? 1 : sh.rx;
+              rz *= sh.rz == null ? 1 : sh.rz;
+              ox = sh.ox || 0;
+              oz = sh.oz || 0;
+            }
+            const x = ring.x + cx * rx + ox;
+            const y = ring.y;
+            const z = ring.z + cz * rz + oz;
+            let nx = cx / Math.max(0.001, rx);
+            let nz = cz / Math.max(0.001, rz);
+            const nl = Math.hypot(nx, nz) || 1;
+            const w = boneB == null ? 1 : (t < 0.28 ? 1 : t > 0.72 ? 0.12 : 1 - (t - 0.28) / 0.44 * 0.88);
+            buf.P.push(x, y, z);
+            buf.N.push(nx / nl, 0.04, nz / nl);
+            const u = faceUv ? (((0.5 + Math.atan2(cx, cz) / (Math.PI * 2)) % 1 + 1) % 1) : (s / segs);
+            buf.U.push(u, t);
+            buf.SI.push(boneA, boneB == null ? boneA : boneB, 0, 0);
+            buf.SW.push(w, 1 - w, 0, 0);
+          }
+        }
+        for (let r = 0; r < rings.length - 1; r++) {
+          for (let s = 0; s < segs; s++) {
+            const a = start + r * (segs + 1) + s;
+            const b = a + segs + 1;
+            buf.I.push(a, b, a + 1, a + 1, b, b + 1);
+          }
+        }
+        const r0 = rings[0];
+        const bottom = buf.P.length / 3;
+        buf.P.push(r0.x, r0.y, r0.z);
+        buf.N.push(0, -1, 0);
+        buf.U.push(0.5, 0);
+        buf.SI.push(boneA, boneA, 0, 0);
+        buf.SW.push(1, 0, 0, 0);
+        for (let s = 0; s < segs; s++) buf.I.push(bottom, start + s + 1, start + s);
+        const last = rings[rings.length - 1];
+        const topStart = start + (rings.length - 1) * (segs + 1);
+        const top = buf.P.length / 3;
+        const capBone = boneB == null ? boneA : boneB;
+        buf.P.push(last.x, last.y, last.z);
+        buf.N.push(0, 1, 0);
+        buf.U.push(0.5, 1);
+        buf.SI.push(capBone, capBone, 0, 0);
+        buf.SW.push(1, 0, 0, 0);
+        for (let s = 0; s < segs; s++) buf.I.push(top, topStart + s, topStart + s + 1);
+      }
+      function limb(part, x0, y0, z0, x1, y1, z1, r0, rMid, r1, boneA, boneB, segs) {
+        const rings = [];
+        for (let i = 0; i <= 14; i++) {
+          const t = i / 14;
+          const bulge = t < 0.42 ? r0 + (rMid - r0) * (t / 0.42) : rMid + (r1 - rMid) * ((t - 0.42) / 0.58);
+          rings.push({ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, z: z0 + (z1 - z0) * t, rx: bulge, rz: bulge * 0.88 });
+        }
+        addLoft(part, rings, segs || 18, boneA, boneB);
+      }
+      function torsoShape(a, t) {
+        const front = Math.sin(a);
+        const side = Math.abs(Math.cos(a));
+        const pec = t > 0.52 && t < 0.84 && front > 0.04 ? 1 + front * 0.16 : 1;
+        const lat = t > 0.40 && t < 0.80 ? 1 + side * 0.07 : 1;
+        const waist = t > 0.10 && t < 0.40 ? 0.82 : 1;
+        const delt = t > 0.78 ? 1 + side * 0.10 : 1;
+        return { rx: lat * waist * delt, rz: pec, oz: front > 0 ? front * 0.028 : -0.014 };
+      }
+      function headShape(a, t) {
+        const front = Math.max(0, Math.sin(a));
+        const back = Math.max(0, -Math.sin(a));
+        const side = Math.abs(Math.cos(a));
+        const jaw = t < 0.38 ? 0.86 + t * 0.28 : 1;
+        const chin = t < 0.14 ? 0.84 + t * 0.9 : 1;
+        const brow = t > 0.52 && t < 0.70 ? 1.04 : 1;
+        const temple = side > 0.55 && t > 0.48 && t < 0.76 ? 0.94 : 1;
+        const occiput = back > 0.15 && t > 0.40 && t < 0.88 ? 1.05 : 1;
+        const cheek = front > 0.25 && t > 0.28 && t < 0.50 ? 1.03 : 1;
+        const jawCorner = side > 0.50 && t < 0.32 ? 0.92 : 1;
+        const nose = front > 0.72 && t > 0.34 && t < 0.54 ? (masked ? 1.06 : 1.12) : 1;
+        const bridge = front > 0.80 && t > 0.48 && t < 0.62 ? 1.04 : 1;
+        const crown = t > 0.90 ? 0.96 : 1;
+        const faceFlat = front > 0.30 && t > 0.30 && t < 0.68 ? 0.96 : 1;
+        return {
+          rx: jaw * brow * temple * chin * occiput * cheek * jawCorner * crown,
+          rz: jaw * chin * nose * bridge * crown * faceFlat,
+          oz: front * 0.010 + (nose > 1 ? front * 0.010 : 0) + back * 0.008
+        };
+      }
+      addLoft("cloth", [
+        { x: 0, y: 0.33, z: 0.000, rx: 0.142, rz: 0.100 },
+        { x: 0, y: 0.40, z: 0.000, rx: 0.146, rz: 0.102 },
+        { x: 0, y: 0.48, z: 0.002, rx: 0.150, rz: 0.104 },
+        { x: 0, y: 0.56, z: 0.004, rx: 0.158, rz: 0.110 },
+        { x: 0, y: 0.64, z: 0.006, rx: 0.172, rz: 0.118 },
+        { x: 0, y: 0.72, z: 0.008, rx: 0.186, rz: 0.124 },
+        { x: 0, y: 0.80, z: 0.006, rx: 0.192, rz: 0.122 },
+        { x: 0, y: 0.86, z: 0.002, rx: 0.176, rz: 0.112 },
+        { x: 0, y: 0.91, z: 0.000, rx: 0.128, rz: 0.090 },
+        { x: 0, y: 0.945, z: 0.000, rx: 0.078, rz: 0.066 }
+      ], 44, boneIndex.pelvis, boneIndex.chest, torsoShape);
+      addLoft("cloth", [
+        { x: -0.175, y: 0.72, z: 0, rx: 0.064, rz: 0.060 },
+        { x: -0.205, y: 0.76, z: 0, rx: 0.074, rz: 0.068 },
+        { x: -0.228, y: 0.72, z: 0, rx: 0.058, rz: 0.054 }
+      ], 16, boneIndex.upperL, boneIndex.upperL);
+      addLoft("cloth", [
+        { x: 0.175, y: 0.72, z: 0, rx: 0.064, rz: 0.060 },
+        { x: 0.205, y: 0.76, z: 0, rx: 0.074, rz: 0.068 },
+        { x: 0.228, y: 0.72, z: 0, rx: 0.058, rz: 0.054 }
+      ], 16, boneIndex.upperR, boneIndex.upperR);
+      addLoft("pants", [
+        { x: 0, y: 0.36, z: 0, rx: 0.150, rz: 0.110 },
+        { x: 0, y: 0.44, z: 0, rx: 0.156, rz: 0.114 },
+        { x: 0, y: 0.52, z: 0, rx: 0.148, rz: 0.108 }
+      ], 22, boneIndex.pelvis, boneIndex.pelvis);
+      limb("cloth", -0.21, 0.74, 0, -0.29, 0.49, 0.02, 0.070, 0.082, 0.054, boneIndex.upperL, boneIndex.foreL, 20);
+      limb("cloth", -0.29, 0.49, 0.02, -0.32, 0.26, 0.04, 0.052, 0.058, 0.040, boneIndex.foreL, boneIndex.handL, 18);
+      limb("cloth", 0.21, 0.74, 0, 0.29, 0.49, 0.02, 0.070, 0.082, 0.054, boneIndex.upperR, boneIndex.foreR, 20);
+      limb("cloth", 0.29, 0.49, 0.02, 0.32, 0.26, 0.04, 0.052, 0.058, 0.040, boneIndex.foreR, boneIndex.handR, 18);
+      function addHand(sign) {
+        const hx = sign * 0.32;
+        const boneA = sign < 0 ? boneIndex.handL : boneIndex.handR;
+        const part = masked ? "glove" : "skin";
+        addLoft(part, [
+          { x: hx, y: 0.272, z: 0.038, rx: 0.026, rz: 0.022 },
+          { x: hx, y: 0.240, z: 0.048, rx: 0.038, rz: 0.020 },
+          { x: hx, y: 0.206, z: 0.056, rx: 0.042, rz: 0.018 },
+          { x: hx, y: 0.174, z: 0.060, rx: 0.038, rz: 0.016 }
+        ], 16, boneA, boneA);
+        for (let f = 0; f < 4; f++) {
+          const fx = hx + (f - 1.5) * 0.020;
+          const tip = 0.078 - Math.abs(f - 1.5) * 0.012;
+          const curl = 0.010 + Math.abs(f - 1.5) * 0.004;
+          limb(part, fx, 0.174, 0.062, fx + sign * 0.002, tip, 0.086 + curl, 0.011, 0.010, 0.007, boneA, boneA, 8);
+        }
+        limb(part, hx - sign * 0.030, 0.226, 0.046, hx - sign * 0.058, 0.148, 0.078, 0.013, 0.012, 0.008, boneA, boneA, 8);
+      }
+      addHand(-1);
+      addHand(1);
+      limb("pants", -0.092, 0.44, 0, -0.098, 0.18, 0.01, 0.072, 0.082, 0.056, boneIndex.thighL, boneIndex.shinL, 20);
+      limb("pants", -0.098, 0.18, 0.01, -0.098, -0.05, 0.015, 0.054, 0.060, 0.042, boneIndex.shinL, boneIndex.footL, 18);
+      limb("pants", 0.092, 0.44, 0, 0.098, 0.18, 0.01, 0.072, 0.082, 0.056, boneIndex.thighR, boneIndex.shinR, 20);
+      limb("pants", 0.098, 0.18, 0.01, 0.098, -0.05, 0.015, 0.054, 0.060, 0.042, boneIndex.shinR, boneIndex.footR, 18);
+      addLoft("shoe", [
+        { x: -0.098, y: -0.03, z: 0.02, rx: 0.038, rz: 0.056 },
+        { x: -0.098, y: 0.01, z: 0.05, rx: 0.042, rz: 0.092 },
+        { x: -0.098, y: 0.045, z: 0.07, rx: 0.038, rz: 0.078 },
+        { x: -0.098, y: 0.06, z: 0.03, rx: 0.034, rz: 0.048 }
+      ], 16, boneIndex.footL, boneIndex.footL);
+      addLoft("shoe", [
+        { x: 0.098, y: -0.03, z: 0.02, rx: 0.038, rz: 0.056 },
+        { x: 0.098, y: 0.01, z: 0.05, rx: 0.042, rz: 0.092 },
+        { x: 0.098, y: 0.045, z: 0.07, rx: 0.038, rz: 0.078 },
+        { x: 0.098, y: 0.06, z: 0.03, rx: 0.034, rz: 0.048 }
+      ], 16, boneIndex.footR, boneIndex.footR);
+      addLoft(masked ? "maskCloth" : "skin", [
+        { x: 0, y: 0.918, z: 0.008, rx: 0.062, rz: 0.056 },
+        { x: 0, y: 0.952, z: 0.010, rx: 0.056, rz: 0.052 },
+        { x: 0, y: 0.986, z: 0.012, rx: 0.054, rz: 0.050 },
+        { x: 0, y: 1.018, z: 0.014, rx: 0.058, rz: 0.054 },
+        { x: 0, y: 1.046, z: 0.016, rx: 0.064, rz: 0.058 }
+      ], 24, boneIndex.neck, boneIndex.head);
+      const headPart = masked ? "mask" : "face";
+      addLoft(headPart, [
+        { x: 0, y: 1.012, z: 0.016, rx: 0.058, rz: 0.062 },
+        { x: 0, y: 1.040, z: 0.018, rx: 0.072, rz: 0.076 },
+        { x: 0, y: 1.070, z: 0.016, rx: 0.082, rz: 0.084 },
+        { x: 0, y: 1.102, z: 0.010, rx: 0.088, rz: 0.088 },
+        { x: 0, y: 1.134, z: 0.004, rx: 0.090, rz: 0.088 },
+        { x: 0, y: 1.164, z: -0.002, rx: 0.086, rz: 0.084 },
+        { x: 0, y: 1.190, z: -0.004, rx: 0.074, rz: 0.074 },
+        { x: 0, y: 1.210, z: -0.004, rx: 0.052, rz: 0.052 },
+        { x: 0, y: 1.224, z: -0.002, rx: 0.026, rz: 0.026 },
+        { x: 0, y: 1.232, z: -0.002, rx: 0.010, rz: 0.010 }
+      ], 48, boneIndex.head, boneIndex.head, headShape, true);
+      if (!masked) {
+        addLoft("hair", [
+          { x: 0, y: 1.108, z: -0.010, rx: 0.086, rz: 0.084 },
+          { x: 0, y: 1.136, z: -0.012, rx: 0.098, rz: 0.096 },
+          { x: 0, y: 1.164, z: -0.012, rx: 0.102, rz: 0.100 },
+          { x: 0, y: 1.190, z: -0.010, rx: 0.096, rz: 0.094 },
+          { x: 0, y: 1.212, z: -0.006, rx: 0.076, rz: 0.074 },
+          { x: 0, y: 1.228, z: -0.004, rx: 0.046, rz: 0.046 },
+          { x: 0, y: 1.240, z: -0.002, rx: 0.016, rz: 0.016 }
+        ], 36, boneIndex.head, boneIndex.head, function (a, t) {
+          const front = Math.max(0, Math.sin(a));
+          const side = Math.abs(Math.cos(a));
+          let hairline = 1.06;
+          if (t < 0.22 && front > 0.42) hairline = 0.22;
+          else if (t < 0.38 && front > 0.24) hairline = 0.70;
+          else if (t < 0.20 && side > 0.50) hairline = 0.86;
+          const wave = 1 + Math.sin(a * 5.0 + t * 8.0) * 0.03;
+          return { rx: hairline * wave, rz: hairline * wave * (front > 0.40 && t < 0.28 ? 0.90 : 1.04), oz: front > 0.35 && t < 0.30 ? 0.002 : -0.012 };
+        });
+      }
+      function geoFrom(part) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(part.P, 3));
+        geo.setAttribute("normal", new THREE.Float32BufferAttribute(part.N, 3));
+        geo.setAttribute("uv", new THREE.Float32BufferAttribute(part.U, 2));
+        geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(part.SI, 4));
+        geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(part.SW, 4));
+        geo.setIndex(part.I);
+        geo.computeVertexNormals();
+        return geo;
+      }
+      const skeleton = new THREE.Skeleton(bones);
+      const mats = { cloth, pants: pantMat, skin: skinMat, face: faceMat, mask: maskMat, maskCloth: maskClothMat, shoe: shoeMat, glove: gloveMat, hair: hairMat };
+      crook.add(pelvis);
+      const skinned = [];
+      Object.keys(bufs).forEach((key) => {
+        if (!bufs[key].P.length) return;
+        const mesh = new THREE.SkinnedMesh(geoFrom(bufs[key]), mats[key]);
+        mesh.castShadow = true;
+        mesh.frustumCulled = false;
+        mesh.userData.keepMaterial = true;
+        crook.add(mesh);
+        skinned.push(mesh);
+      });
+      crook.updateMatrixWorld(true);
+      for (let i = 0; i < skinned.length; i++) skinned[i].bind(skeleton);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.012, 10, 22), masked ? maskMat : collarMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.scale.set(1.04, 0.88, 1);
+      collar.position.set(0, 0.012, 0.010);
+      collar.visible = true;
+      neck.add(collar);
+      const shirtFront = new THREE.Mesh(new THREE.SphereGeometry(0.062, 16, 12), shirtMat);
+      shirtFront.scale.set(0.92, 0.78, 0.28);
+      shirtFront.position.set(0, 0.046, 0.098);
+      chest.add(shirtFront);
+      const lapelL = new THREE.Mesh(roundBox(0.034, 0.14, 0.012, 0.005, 5), cloth);
+      lapelL.position.set(-0.042, 0.018, 0.118);
+      lapelL.rotation.z = 0.22;
+      const lapelR = lapelL.clone();
+      lapelR.position.x = 0.042;
+      lapelR.rotation.z = -0.22;
+      chest.add(lapelL, lapelR);
+      const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.22, 0.008), zipMatCloth);
+      zipper.position.set(0, -0.028, 0.122);
+      chest.add(zipper);
+      const pocketL = new THREE.Mesh(roundBox(0.052, 0.038, 0.008, 0.005, 4), cloth);
+      pocketL.position.set(-0.072, -0.068, 0.118);
+      const pocketR = pocketL.clone();
+      pocketR.position.x = 0.072;
+      chest.add(pocketL, pocketR);
+      const belt = new THREE.Mesh(new THREE.TorusGeometry(0.142, 0.010, 8, 20), beltMat);
+      belt.rotation.x = Math.PI / 2;
+      belt.scale.set(1.02, 0.76, 1);
+      belt.position.set(0, -0.10, 0.01);
+      pelvis.add(belt);
+      const buckle = new THREE.Mesh(roundBox(0.034, 0.022, 0.012, 0.004, 4), buckleMat);
+      buckle.position.set(0, -0.10, 0.124);
+      pelvis.add(buckle);
+      if (masked) {
+        const maskRim = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.011, 8, 20), maskMat);
+        maskRim.rotation.x = Math.PI / 2;
+        maskRim.position.set(0, 0.004, 0.012);
+        neck.add(maskRim);
+        const maskSeam = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.12, 0.006), maskClothMat);
+        maskSeam.position.set(0, 0.082, -0.078);
+        head.add(maskSeam);
+      } else {
+        [-1, 1].forEach((sign) => {
+          const ear = new THREE.Mesh(new THREE.SphereGeometry(0.016, 12, 10), skinMat);
+          ear.scale.set(0.34, 0.92, 0.58);
+          ear.position.set(sign * 0.074, 0.080, 0.0);
+          head.add(ear);
+        });
+      }
+      if (masked) {
+        const eyeWhite = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.42, metalness: 0.02 });
+        const eyeDark = new THREE.MeshStandardMaterial({ color: 0x1a2420, roughness: 0.35, metalness: 0.04 });
+        [-1, 1].forEach((sign) => {
+          const eye = new THREE.Mesh(new THREE.SphereGeometry(0.016, 12, 10), eyeWhite);
+          eye.scale.set(1.15, 0.72, 0.38);
+          eye.position.set(sign * 0.028, 0.092, 0.078);
+          eye.userData.keepMaterial = true;
+          head.add(eye);
+          const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.007, 10, 8), eyeDark);
+          pupil.position.set(sign * 0.028, 0.092, 0.086);
+          pupil.userData.keepMaterial = true;
+          head.add(pupil);
+        });
+      }
+      const cuffL = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.010, 8, 14), cloth);
+      cuffL.rotation.x = Math.PI / 2;
+      cuffL.position.set(0, -0.22, 0.02);
+      joints.foreL.add(cuffL);
+      const cuffR = cuffL.clone();
+      joints.foreR.add(cuffR);
+      joints.thighL.rotation.x = -1.22;
+      joints.thighR.rotation.x = -1.22;
+      joints.shinL.rotation.x = 1.28;
+      joints.shinR.rotation.x = 1.28;
+      joints.upperL.rotation.x = -0.92;
+      joints.upperR.rotation.x = -0.92;
+      joints.foreL.rotation.x = -0.42;
+      joints.foreR.rotation.x = -0.42;
+      crook.userData.joints = joints;
+      crook.updateMatrixWorld(true);
       return crook;
     }
-    const driver = makeCrook(0xe07830, 0x1c2430, 0xe8c4a0);
-    driver.scale.setScalar(1.02);
-    driver.position.set(-0.32, 0.46, 0.14);
+    const driver = makeCrook(0x1a2430, 0x12161c, 0xc49a78, true);
+    driver.scale.setScalar(1.00);
+    driver.position.set(-0.32, 0.28, 0.16);
     driver.rotation.y = 0.18;
     driver.visible = false;
     car.add(driver);
-    const robber = makeCrook(0x6a3a28, 0x1c2430, 0xc4a07a);
-    robber.scale.setScalar(1.08);
-    robber.position.set(0.28, 0.48, -0.68);
-    robber.rotation.y = 0.08;
+    const robber = makeCrook(0x3c241c, 0x1c2836, 0xc49674, false);
+    robber.scale.setScalar(1.04);
+    robber.position.set(0.28, 0.38, -0.66);
+    robber.rotation.y = 2.92;
     robber.visible = false;
     car.add(robber);
     const bag = new THREE.Group();
-    const bagMat = new THREE.MeshBasicMaterial({ color: 0x7a4a22 });
-    const bagDark = new THREE.MeshBasicMaterial({ color: 0x3a220e });
-    const bagBody = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.26, 0.34), bagMat);
-    bagBody.position.y = 0.14;
-    const bagSideL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.32), bagDark);
-    bagSideL.position.set(-0.28, 0.15, 0);
-    const bagSideR = bagSideL.clone();
-    bagSideR.position.x = 0.28;
-    const bagLip = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.035, 0.38), bagDark);
-    bagLip.position.set(0, 0.28, 0);
-    const bagOpen = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.028, 0.24), new THREE.MeshBasicMaterial({ color: 0x1a1008 }));
-    bagOpen.position.set(0, 0.295, 0);
-    const bagFlap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.03, 0.22), bagDark);
-    bagFlap.position.set(0, 0.36, -0.16);
-    bagFlap.rotation.x = -0.85;
-    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.018, 6, 12, Math.PI), bagDark);
-    handle.position.set(0, 0.32, 0);
-    handle.rotation.x = Math.PI / 2;
-    const cashMat = new THREE.MeshBasicMaterial({ color: 0x2fbf4a });
-    const cashBand = new THREE.MeshBasicMaterial({ color: 0xf4e6b4 });
-    const cashA = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.07, 0.09), cashMat);
-    cashA.position.set(-0.14, 0.345, 0.04);
-    const cashB = cashA.clone();
-    cashB.position.set(0.12, 0.35, -0.02);
-    cashB.rotation.y = 0.18;
-    const cashC = cashA.clone();
-    cashC.position.set(-0.02, 0.4, 0.05);
-    cashC.rotation.y = -0.12;
-    const cashD = cashA.clone();
-    cashD.position.set(0.02, 0.345, -0.06);
-    cashD.rotation.y = 0.28;
-    const bandA = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.02, 0.034), cashBand);
-    bandA.position.set(-0.14, 0.378, 0.04);
-    const bandB = bandA.clone();
-    bandB.position.set(0.12, 0.382, -0.02);
-    const bandC = bandA.clone();
-    bandC.position.set(-0.02, 0.432, 0.05);
-    const billMat = new THREE.MeshBasicMaterial({ color: 0xd8efb8 });
-    const billA = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.01, 0.058), billMat);
-    billA.position.set(0.1, 0.455, 0.07);
-    billA.rotation.set(-0.28, 0.18, 0.08);
+    const fabricMap = paintDuffelFabric();
+    fabricMap.repeat.set(2.2, 1.4);
+    textures.push(fabricMap);
+    const bagMat = new THREE.MeshStandardMaterial({ map: fabricMap, color: 0xffffff, roughness: 0.90, metalness: 0.02, side: THREE.DoubleSide });
+    const bagDark = new THREE.MeshStandardMaterial({ color: 0x2a241c, roughness: 0.94, side: THREE.DoubleSide });
+    const strapMat = new THREE.MeshStandardMaterial({ color: 0x3a2c20, roughness: 0.74 });
+    const zipMat = new THREE.MeshStandardMaterial({ color: 0xc5ccd2, roughness: 0.26, metalness: 0.74 });
+    function loftOpenDuffel(inset) {
+      const len = 0.70 - inset * 2;
+      const hw = 0.175 - inset;
+      const hh = 0.128 - inset;
+      const rings = 24;
+      const segs = 28;
+      const startA = Math.PI * 0.5 + 0.78;
+      const endA = Math.PI * 0.5 - 0.78 + Math.PI * 2;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+      function section(a, taper) {
+        const n = 3.4;
+        const cx = Math.cos(a);
+        const cy = Math.sin(a);
+        const x = Math.sign(cx || 1) * hw * taper * Math.pow(Math.abs(cx), 2 / n);
+        const y = Math.sign(cy || 1) * hh * taper * Math.pow(Math.abs(cy), 2 / n);
+        return [x, y];
+      }
+      for (let r = 0; r <= rings; r++) {
+        const u = r / rings;
+        const x = -len * 0.5 + u * len;
+        const taper = 0.78 + 0.22 * Math.sin(u * Math.PI);
+        for (let s = 0; s <= segs; s++) {
+          const t = s / segs;
+          const a = startA + (endA - startA) * t;
+          const wrinkle = 1 + Math.sin(u * 16 + t * 8) * 0.012;
+          const p = section(a, taper * wrinkle);
+          positions.push(x, p[1] + hh, p[0]);
+          uvs.push(u * 2.2, t * 1.4);
+        }
+      }
+      for (let r = 0; r < rings; r++) {
+        for (let s = 0; s < segs; s++) {
+          const a = r * (segs + 1) + s;
+          const b = a + segs + 1;
+          indices.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+    function duffelEnd(sign) {
+      const geo = new THREE.CircleGeometry(0.128, 28);
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        const z = pos.getX(i);
+        const n = 3.4;
+        const ay = Math.abs(y) / 0.128;
+        const az = Math.abs(z) / 0.128;
+        const k = Math.pow(Math.pow(ay, n) + Math.pow(az, n), 1 / n) || 1;
+        pos.setXY(i, (z / k) * 1.18, (y / k) * 0.92);
+      }
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, bagMat);
+      mesh.rotation.y = sign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      mesh.position.set(sign * 0.348, 0.128, 0);
+      return mesh;
+    }
+    const bagShell = new THREE.Mesh(loftOpenDuffel(0), bagMat);
+    const bagLiner = new THREE.Mesh(loftOpenDuffel(0.014), bagDark);
+    const bagEndL = duffelEnd(-1);
+    const bagEndR = duffelEnd(1);
+    const bagFloor = new THREE.Mesh(roundBox(0.52, 0.018, 0.26, 0.04, 8), bagDark);
+    bagFloor.position.y = 0.028;
+    const lipY = 0.128 + Math.sin(Math.PI * 0.5 + 0.78) * 0.118;
+    const lipZ = Math.cos(Math.PI * 0.5 + 0.78) * 0.168;
+    const bagLipL = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.62, 14), bagMat);
+    bagLipL.rotation.z = Math.PI / 2;
+    bagLipL.position.set(0, lipY, lipZ);
+    const bagLipR = bagLipL.clone();
+    bagLipR.position.z = -lipZ;
+    const zipTape = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.008, 0.016), zipMat);
+    zipTape.position.set(0, lipY + 0.004, lipZ + 0.006);
+    const zipTapeB = zipTape.clone();
+    zipTapeB.position.z = -lipZ - 0.006;
+    const bagFlap = new THREE.Mesh(roundBox(0.58, 0.014, 0.16, 0.03, 8), bagMat);
+    bagFlap.position.set(0, lipY - 0.01, -lipZ - 0.20);
+    bagFlap.rotation.x = -2.42;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.010, 10, 22, Math.PI), strapMat);
+    handle.position.set(-0.14, lipY + 0.01, 0.0);
+    handle.rotation.y = Math.PI / 2;
+    const handleB = handle.clone();
+    handleB.position.x = 0.14;
+    const teeth = [];
+    for (let t = 0; t < 32; t++) {
+      const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.007, 0.007), zipMat);
+      const u = t / 31;
+      tooth.position.set(-0.30 + u * 0.60, lipY + 0.010, lipZ + 0.012);
+      teeth.push(tooth);
+    }
+    const zipPull = new THREE.Mesh(roundBox(0.016, 0.030, 0.012, 0.003, 4), zipMat);
+    zipPull.position.set(0.26, lipY - 0.006, lipZ + 0.016);
+    const strapLong = new THREE.Mesh(new THREE.TorusGeometry(0.20, 0.009, 8, 24, Math.PI), strapMat);
+    strapLong.rotation.x = Math.PI / 2;
+    strapLong.position.set(0, 0.13, 0.18);
+    const cashMap = paintCashBill();
+    textures.push(cashMap);
+    const cashMat = new THREE.MeshStandardMaterial({ map: cashMap, color: 0xffffff, roughness: 0.52, emissive: 0x1d5a22, emissiveIntensity: 0.16 });
+    const cashEdge = new THREE.MeshStandardMaterial({ color: 0x6eae52, roughness: 0.50, emissive: 0x163816, emissiveIntensity: 0.06 });
+    const cashBand = new THREE.MeshStandardMaterial({ color: 0xf6e6b0, roughness: 0.46 });
+    function cashStack(x, y, z, ry) {
+      const stack = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.128, 0.048, 0.064), cashEdge);
+      body.position.y = 0.024;
+      const top = new THREE.Mesh(new THREE.PlaneGeometry(0.126, 0.062), cashMat);
+      top.rotation.x = -Math.PI / 2;
+      top.position.y = 0.049;
+      const side = new THREE.Mesh(new THREE.PlaneGeometry(0.126, 0.042), cashMat);
+      side.position.set(0, 0.023, 0.0325);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.132, 0.011, 0.068), cashBand);
+      band.position.y = 0.023;
+      for (let i = 0; i < 8; i++) {
+        const edge = new THREE.Mesh(new THREE.BoxGeometry(0.129, 0.0016, 0.065), cashEdge);
+        edge.position.y = 0.004 + i * 0.0050;
+        stack.add(edge);
+      }
+      stack.add(body, top, side, band);
+      stack.position.set(x, y, z);
+      stack.rotation.y = ry || 0;
+      return stack;
+    }
+    const cashA = cashStack(-0.14, 0.150, 0.02, 0.10);
+    const cashB = cashStack(0.14, 0.152, -0.01, -0.14);
+    const cashC = cashStack(-0.02, 0.198, 0.04, 0.18);
+    const cashD = cashStack(0.05, 0.156, -0.05, 0.26);
+    cashA.scale.setScalar(1.28);
+    cashB.scale.setScalar(1.24);
+    cashC.scale.setScalar(1.32);
+    cashD.scale.setScalar(1.22);
+    const billA = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.068), cashMat);
+    billA.position.set(0.16, 0.248, -0.02);
+    billA.rotation.set(-1.05, 0.42, 0.10);
     const billB = billA.clone();
-    billB.position.set(-0.1, 0.458, -0.01);
-    billB.rotation.set(0.22, -0.24, -0.06);
-    const gemMat = new THREE.MeshStandardMaterial({ color: 0x3ad4ff, emissive: 0x19b6ff, emissiveIntensity: 1.45, roughness: 0.04, metalness: 0.58 });
-    const gemA = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), gemMat);
-    gemA.position.set(-0.06, 0.5, 0.08);
-    gemA.rotation.set(0.4, 0.3, 0.2);
-    const gemB = gemA.clone();
-    gemB.position.set(0.08, 0.492, 0.03);
-    gemB.rotation.set(-0.2, 0.6, 0.1);
-    const gemC = gemA.clone();
-    gemC.position.set(0.15, 0.486, -0.03);
-    gemC.rotation.set(0.5, -0.2, 0.35);
-    const gemD = gemA.clone();
-    gemD.position.set(-0.15, 0.488, 0.0);
-    gemD.rotation.set(-0.3, 0.15, -0.25);
-    const gemE = gemA.clone();
-    gemE.scale.setScalar(0.78);
-    gemE.position.set(0.01, 0.512, -0.02);
-    gemE.rotation.set(0.2, -0.4, 0.15);
-    bag.add(bagBody, bagSideL, bagSideR, bagLip, bagOpen, bagFlap, handle, cashA, cashB, cashC, cashD, bandA, bandB, bandC, billA, billB, gemA, gemB, gemC, gemD, gemE);
-    bag.scale.setScalar(1.12);
-    bag.position.set(-0.3, 0.62, -0.52);
-    bag.rotation.y = 0.12;
+    billB.position.set(-0.18, 0.242, -0.04);
+    billB.rotation.set(-1.02, -0.38, -0.08);
+    const gemMat = new THREE.MeshStandardMaterial({ color: 0x2ad4ff, emissive: 0x0a7cff, emissiveIntensity: 0.55, roughness: 0.08, metalness: 0.28, flatShading: true });
+    const gemCoreMat = new THREE.MeshStandardMaterial({ color: 0xe8ffff, emissive: 0x7af0ff, emissiveIntensity: 0.42, roughness: 0.12, metalness: 0.12, flatShading: true });
+    function gem(scale, x, y, z, rx, ry, rz) {
+      const group = new THREE.Group();
+      const r = 0.046 * scale;
+      const pavilion = new THREE.Mesh(new THREE.ConeGeometry(r, r * 1.22, 8), gemMat);
+      pavilion.rotation.x = Math.PI;
+      pavilion.position.y = -r * 0.28;
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.52, r, r * 0.46, 8), gemMat);
+      crown.position.y = r * 0.34;
+      const table = new THREE.Mesh(new THREE.CircleGeometry(r * 0.50, 8), gemCoreMat);
+      table.rotation.x = -Math.PI / 2;
+      table.position.y = r * 0.575;
+      const girdle = new THREE.Mesh(new THREE.TorusGeometry(r * 0.98, r * 0.06, 6, 8), gemCoreMat);
+      girdle.rotation.x = Math.PI / 2;
+      girdle.position.y = r * 0.10;
+      group.add(pavilion, crown, table, girdle);
+      group.position.set(x, y, z);
+      group.rotation.set(rx, ry, rz);
+      return group;
+    }
+    const gemA = gem(1.72, -0.08, 0.292, 0.08, 0.22, 0.40, 0.10);
+    const gemB = gem(1.64, 0.06, 0.304, 0.10, -0.16, 0.85, 0.08);
+    const gemC = gem(1.58, 0.18, 0.286, 0.04, 0.18, -0.50, 0.14);
+    const gemD = gem(1.52, -0.20, 0.278, 0.02, -0.12, 0.22, -0.10);
+    const gemE = gem(1.68, 0.00, 0.318, 0.00, 0.08, -0.70, 0.06);
+    bag.add(bagShell, bagLiner, bagFloor, bagEndL, bagEndR, bagLipL, bagLipR, zipTape, zipTapeB, bagFlap, handle, handleB, strapLong, zipPull, ...teeth, cashA, cashB, cashC, cashD, billA, billB, gemA, gemB, gemC, gemD, gemE);
+    bag.scale.setScalar(1.38);
+    bag.position.set(-0.24, 0.76, -0.48);
+    bag.rotation.set(0.46, 0.08, 0.0);
     bag.visible = false;
     car.add(bag);
+    const cabinLight = new THREE.PointLight(0xffe6c8, 2.15, 5.4, 1.35);
+    cabinLight.position.set(-0.18, 1.34, 0.28);
+    cabinLight.visible = false;
+    car.add(cabinLight);
     const beacon = new THREE.Mesh(
       new THREE.OctahedronGeometry(1.55, 0),
       new THREE.MeshBasicMaterial({ color: 0xff3b2a })
@@ -7744,30 +8753,94 @@ function boot(THREE) {
     colliders.push({ minX: -143, maxX: -137, minZ: 522, maxZ: 718, h: 10.2 });
     markOccupied(-282, -218, 12, 78);
     const bridge = new THREE.Group();
-    const stoneMaps = paintStone(2404);
-    textures.push(stoneMaps.map, stoneMaps.emissiveMap);
+    const graniteMap = paintBridgeGranite();
+    textures.push(graniteMap);
     const stone = new THREE.MeshStandardMaterial({
-      map: stoneMaps.map,
-      emissiveMap: stoneMaps.emissiveMap,
-      emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.14,
-      roughness: 0.78,
-      color: 0xb7b1a6
+      map: graniteMap,
+      roughness: 0.84,
+      metalness: 0.04,
+      color: 0xffffff
     });
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(24, 1.4, 196), new THREE.MeshStandardMaterial({ color: 0x4a4742, roughness: 0.9 }));
+    const asphaltMap = paintBridgeAsphalt();
+    asphaltMap.repeat.set(6, 28);
+    textures.push(asphaltMap);
+    const plankMap = paintBridgePlanks();
+    plankMap.repeat.set(1, 1);
+    textures.push(plankMap);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(24, 1.4, 196), new THREE.MeshStandardMaterial({ color: 0x3e4246, roughness: 0.86, metalness: 0.05 }));
     deck.position.y = 8.1;
-    const roadSkin = new THREE.Mesh(new THREE.BoxGeometry(16.4, 0.08, 194), new THREE.MeshStandardMaterial({ color: 0x3a3834, roughness: 0.94 }));
+    const roadGeo = new THREE.BoxGeometry(16.4, 0.08, 194);
+    paintBoxUVs(roadGeo, 4.2);
+    const roadSkin = new THREE.Mesh(roadGeo, new THREE.MeshStandardMaterial({ map: asphaltMap, color: 0xffffff, roughness: 0.92, metalness: 0.04 }));
     roadSkin.position.y = 8.84;
-    const walkL = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.16, 194), new THREE.MeshStandardMaterial({ color: 0x8a8176, roughness: 0.82 }));
+    const walkGeoL = new THREE.BoxGeometry(3.4, 0.16, 194);
+    paintBoxUVs(walkGeoL, 1.15);
+    const walkL = new THREE.Mesh(walkGeoL, new THREE.MeshStandardMaterial({ map: plankMap, color: 0xffffff, roughness: 0.86, metalness: 0.02 }));
     walkL.position.set(-9.6, 8.92, 0);
-    const walkR = walkL.clone();
-    walkR.position.x = 9.6;
-    const railL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.25, 196), new THREE.MeshStandardMaterial({ color: 0x9a9288, roughness: 0.42, metalness: 0.28 }));
-    railL.position.set(-11.7, 9.45, 0);
+    const walkGeoR = new THREE.BoxGeometry(3.4, 0.16, 194);
+    paintBoxUVs(walkGeoR, 1.15);
+    const walkR = new THREE.Mesh(walkGeoR, walkL.material);
+    walkR.position.set(9.6, 8.92, 0);
+    const curbL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 194), deck.material);
+    curbL.position.set(-8.18, 8.96, 0);
+    const curbR = curbL.clone();
+    curbR.position.x = 8.18;
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0x3a424a, roughness: 0.36, metalness: 0.72 });
+    const railMat = cableMat;
+    const railL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 196), railMat);
+    railL.position.set(-11.7, 9.92, 0);
     const railR = railL.clone();
     railR.position.x = 11.7;
-    bridge.add(deck, roadSkin, walkL, walkR, railL, railR);
-    const cableMat = new THREE.MeshStandardMaterial({ color: 0x8a8176, roughness: 0.34, metalness: 0.55 });
+    const railMidL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 196), railMat);
+    railMidL.position.set(-11.7, 9.48, 0);
+    const railMidR = railMidL.clone();
+    railMidR.position.x = 11.7;
+    bridge.add(railMidL, railMidR);
+    for (let z = -96; z <= 96; z += 4) {
+      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.08, 0.07), railMat);
+      postL.position.set(-11.7, 9.42, z);
+      const postR = postL.clone();
+      postR.position.x = 11.7;
+      bridge.add(postL, postR);
+    }
+    const lineMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.52, metalness: 0.03, vertexColors: true });
+    const lineYellow = lineMat;
+    const lineWhite = lineMat;
+    const centerGeoL = new THREE.BoxGeometry(0.10, 0.012, 192);
+    paintColor(centerGeoL, 0xd4ae22);
+    const centerL = new THREE.Mesh(centerGeoL, lineYellow);
+    centerL.position.set(-0.12, 8.89, 0);
+    const centerGeoR = new THREE.BoxGeometry(0.10, 0.012, 192);
+    paintColor(centerGeoR, 0xd4ae22);
+    const centerR = new THREE.Mesh(centerGeoR, lineYellow);
+    centerR.position.x = 0.12;
+    centerR.position.set(0.12, 8.89, 0);
+    const edgeGeoL = new THREE.BoxGeometry(0.10, 0.012, 192);
+    paintColor(edgeGeoL, 0xe6eaee);
+    const edgeL = new THREE.Mesh(edgeGeoL, lineWhite);
+    edgeL.position.set(-7.7, 8.89, 0);
+    const edgeGeoR = new THREE.BoxGeometry(0.10, 0.012, 192);
+    paintColor(edgeGeoR, 0xe6eaee);
+    const edgeR = new THREE.Mesh(edgeGeoR, lineWhite);
+    edgeR.position.set(7.7, 8.89, 0);
+    deck.receiveShadow = true;
+    roadSkin.receiveShadow = true;
+    walkL.receiveShadow = true;
+    walkR.receiveShadow = true;
+    curbL.receiveShadow = true;
+    curbR.receiveShadow = true;
+    bridge.add(deck, roadSkin, walkL, walkR, curbL, curbR, railL, railR, centerL, centerR, edgeL, edgeR);
+    for (let z = -92; z <= 92; z += 8) {
+      const dashGeoL = new THREE.BoxGeometry(0.10, 0.012, 3.4);
+      paintColor(dashGeoL, 0xe6eaee);
+      const dashL = new THREE.Mesh(dashGeoL, lineWhite);
+      dashL.position.set(-3.9, 8.89, z);
+      const dashGeoR = new THREE.BoxGeometry(0.10, 0.012, 3.4);
+      paintColor(dashGeoR, 0xe6eaee);
+      const dashR = new THREE.Mesh(dashGeoR, lineWhite);
+      dashR.position.set(3.9, 8.89, z);
+      bridge.add(dashL, dashR);
+    }
     for (let i = -1; i <= 1; i += 2) {
       const pierL = new THREE.Mesh(new THREE.BoxGeometry(5.6, 36, 8.4), stone);
       pierL.position.set(-7.8, 22.2, i * 38);
@@ -7787,7 +8860,7 @@ function boot(THREE) {
       const band = new THREE.Mesh(new THREE.BoxGeometry(22.2, 1.05, 8.4), stone);
       band.position.set(0, 35.2, i * 38);
       bridge.add(pierL, pierR, colL, colR, cap, crown, peak, band);
-      const voidMat = new THREE.MeshStandardMaterial({ color: 0x141210, roughness: 0.95 });
+      const voidMat = deck.material;
       for (let a = -1; a <= 1; a += 2) {
         const opening = new THREE.Mesh(new THREE.BoxGeometry(4.05, 15.2, 6.4), voidMat);
         opening.position.set(a * 5.15, 17.4, i * 38);
@@ -7848,9 +8921,13 @@ function boot(THREE) {
     const paintedStone = new Set();
     bridge.traverse((obj) => {
       if (!obj.isMesh || obj.material !== stone || !obj.geometry || paintedStone.has(obj.geometry)) return;
-      if (obj.geometry.type === "BoxGeometry") paintBoxUVs(obj.geometry, 3.6);
+      paintBoxUVs(obj.geometry, 3.6);
       paintedStone.add(obj.geometry);
     });
+    deck.castShadow = true;
+    roadSkin.castShadow = false;
+    walkL.castShadow = false;
+    walkR.castShadow = false;
     bridge.position.set(-150, 0, 620);
     bridge.rotation.y = 0;
     group.add(bridge);
@@ -8034,7 +9111,7 @@ function boot(THREE) {
     robber.add(robberWrap);
     scene.add(webA, webB, webC, webD, webE, webF, webWrap);
     return {
-      group, car, robber, driver, bag, roof: roofGroup, roofMesh: roof, roofLip, roofGlow, cabin: cabinGroup, interior, warehouse, bridge, npcs, police, beacon, beam, webA, webB, webC, webD, webE, webF, webWrap, robberWrap,
+      group, car, robber, driver, bag, roof: roofGroup, roofMesh: roof, roofLip, roofGlow, cabin: cabinGroup, glass: glassGroup, interior, cabinLight, warehouse, bridge, npcs, police, beacon, beam, webA, webB, webC, webD, webE, webF, webWrap, robberWrap,
       carPos: new THREE.Vector3(),
       carYaw: 0,
       carSpeed: 0,
@@ -8172,12 +9249,12 @@ function boot(THREE) {
     }
     if (story.roofMesh) {
       story.roofMesh.visible = true;
-      story.roofMesh.position.set(0, 1.292, -0.23);
+      story.roofMesh.position.set(0, 1.278, -0.23);
       story.roofMesh.rotation.set(0, 0, 0);
     }
     if (story.roofLip) {
       story.roofLip.visible = true;
-      story.roofLip.position.set(0, -0.028, -0.82);
+      story.roofLip.position.set(0, -0.028, -0.72);
       story.roofLip.rotation.set(0, 0, 0);
     }
     if (story.roofGlow) {
@@ -8185,26 +9262,35 @@ function boot(THREE) {
       if (story.roofGlow.userData.rimMat) story.roofGlow.userData.rimMat.opacity = 0;
       if (story.roofGlow.userData.washMat) story.roofGlow.userData.washMat.opacity = 0;
     }
-    if (story.cabin) story.cabin.visible = true;
+    restoreClosedCabin();
     if (story.interior) story.interior.visible = true;
     if (story.driver) {
       if (story.driver.parent !== story.car) story.car.add(story.driver);
       story.driver.visible = false;
       story.driver.rotation.set(0, 0.18, 0);
+      if (story.driver.userData.joints) {
+        const j = story.driver.userData.joints;
+        j.thighL.rotation.x = -1.22;
+        j.thighR.rotation.x = -1.22;
+        j.shinL.rotation.x = 1.28;
+        j.shinR.rotation.x = 1.28;
+        j.upperL.rotation.x = -0.85;
+        j.upperR.rotation.x = -0.85;
+      }
       fitStoryDriver(false);
     }
     if (story.robber) {
       if (story.robber.parent !== story.car) story.car.add(story.robber);
       story.robber.visible = false;
-      story.robber.position.set(0.28, 0.48, -0.68);
-      story.robber.rotation.set(0, 0.08, 0);
-      story.robber.scale.setScalar(1.08);
+      story.robber.position.set(0.28, 0.38, -0.66);
+      story.robber.rotation.set(0, 2.92, 0);
+      story.robber.scale.setScalar(1.12);
     }
     if (story.bag) {
       story.bag.visible = false;
-      story.bag.position.set(-0.26, 0.58, -0.52);
-      story.bag.rotation.set(0, 0.18, 0);
-      story.bag.scale.setScalar(1.12);
+      story.bag.position.set(-0.22, 0.74, -0.50);
+      story.bag.rotation.set(0.38, 0.10, 0.0);
+      story.bag.scale.setScalar(1.34);
     }
     story.driverWorld = null;
     story.car.rotation.x = 0;
@@ -8317,9 +9403,11 @@ function boot(THREE) {
       pos.z = story.car.position.z - fz * 1.12 * carScale + rz * 0.02 * carScale;
       pos.y = story.car.position.y + 0.98 * carScale + EYE;
     } else {
-      pos.x = story.car.position.x - fx * 0.22 * carScale;
-      pos.z = story.car.position.z - fz * 0.22 * carScale;
-      pos.y = story.car.position.y + 1.255 * carScale + EYE;
+      story.car.updateMatrixWorld(true);
+      const stand = story.car.localToWorld(new THREE.Vector3(0.0, 1.412, -0.23));
+      pos.x = stand.x;
+      pos.z = stand.z;
+      pos.y = stand.y + EYE;
     }
     vel.set(0, 0, 0);
     grounded = true;
@@ -8409,12 +9497,39 @@ function boot(THREE) {
 
   function fitStoryDriver(openCabin) {
     if (!story || !story.driver) return;
+    const j = story.driver.userData.joints;
     if (openCabin) {
-      story.driver.scale.setScalar(1.16);
-      story.driver.position.set(-0.32, 0.48, 0.12);
+      story.driver.scale.setScalar(0.94);
+      story.driver.position.set(-0.30, 0.30, -0.06);
+      story.driver.rotation.set(0.02, 0.02, 0);
+      if (j) {
+        j.chest.rotation.set(0.08, 0.02, 0);
+        j.neck.rotation.set(-0.04, 0.02, 0);
+        j.head.rotation.set(-0.04, 0.02, 0);
+        j.upperL.rotation.set(-0.78, 0.12, 0.22);
+        j.upperR.rotation.set(-0.74, -0.10, -0.20);
+        j.foreL.rotation.set(-0.82, 0.04, 0.08);
+        j.foreR.rotation.set(-0.78, -0.04, -0.08);
+        j.handL.rotation.set(0.10, 0.02, 0.04);
+        j.handR.rotation.set(0.10, -0.02, -0.04);
+        j.thighL.rotation.set(-1.22, 0, 0.04);
+        j.thighR.rotation.set(-1.22, 0, -0.04);
+        j.shinL.rotation.set(1.28, 0, 0);
+        j.shinR.rotation.set(1.28, 0, 0);
+      }
     } else {
-      story.driver.scale.setScalar(1.02);
-      story.driver.position.set(-0.32, 0.46, 0.14);
+      story.driver.scale.setScalar(1.04);
+      story.driver.position.set(-0.32, 0.26, 0.16);
+      story.driver.rotation.set(0, 0.12, 0);
+      if (j) {
+        j.chest.rotation.set(0, 0, 0);
+        j.neck.rotation.set(0, 0, 0);
+        j.head.rotation.set(0, 0, 0);
+        j.upperL.rotation.set(-0.92, 0, 0);
+        j.upperR.rotation.set(-0.92, 0, 0);
+        j.foreL.rotation.set(-0.42, 0, 0);
+        j.foreR.rotation.set(-0.42, 0, 0);
+      }
     }
   }
 
@@ -8422,8 +9537,14 @@ function boot(THREE) {
     const v = new THREE.Vector3();
     if (story && story.driver) {
       story.driver.updateMatrixWorld(true);
-      story.driver.getWorldPosition(v);
-      v.y += 0.52 * (story.driver.scale.y || 1);
+      const head = story.driver.userData.joints && story.driver.userData.joints.head;
+      if (head) {
+        head.getWorldPosition(v);
+        v.y += 0.06 * (story.driver.scale.y || 1);
+      } else {
+        story.driver.getWorldPosition(v);
+        v.y += 0.98 * (story.driver.scale.y || 1);
+      }
     }
     return v;
   }
@@ -8568,12 +9689,12 @@ function boot(THREE) {
       lookAtPoint(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
       showPrompt("Right click / two-finger trackpad press to pull yourself to the getaway car.");
     }
-    if (storyPhase === "pull" && !storyBeat.caught && !zipping) {
+    if (storyPhase === "pull" && !storyBeat.caught && !zipping && !zipHeld) {
       holdPullSwing();
     }
     if (storyBeat.ripped && storyPhase !== "rip") {
       if (story.roof) story.roof.visible = false;
-      if (story.cabin) story.cabin.visible = false;
+      clearOpenedCabin();
       if (story.driver && story.driver.visible && story.driver.parent === story.car) fitStoryDriver(true);
     } else if (story.driver && story.driver.visible && story.driver.parent === story.car && story.roof && story.roof.visible) {
       fitStoryDriver(false);
@@ -8615,6 +9736,17 @@ function boot(THREE) {
           story.roofMesh.material.emissive.setHex(0x2a060c);
           story.roofMesh.material.emissiveIntensity = 0.08;
         }
+      }
+    }
+    if (story.cabinLight) {
+      const cabinOn = !!(story.car.visible && (storyPhase === "driver" || storyPhase === "rip" || storyPhase === "backseat" || storyPhase === "choice" || storyPhase === "cutscene" || storyPhase === "done"));
+      story.cabinLight.visible = cabinOn;
+      if (cabinOn && (storyPhase === "driver" || storyPhase === "rip")) {
+        story.cabinLight.position.set(-0.22, 1.36, 0.34);
+        story.cabinLight.intensity = 1.45;
+      } else if (cabinOn) {
+        story.cabinLight.position.set(0.02, 1.42, -0.18);
+        story.cabinLight.intensity = 1.55;
       }
     }
     if (story.car.visible && !driving && storyPhase !== "cutscene" && storyPhase !== "choice" && storyPhase !== "drive" && storyPhase !== "done" && storyPhase !== "backseat") updateChaseCar(dt);
@@ -8677,7 +9809,7 @@ function boot(THREE) {
     }
     if (story.bag) story.bag.visible = false;
     if (story.roof) story.roof.visible = true;
-    if (story.cabin) story.cabin.visible = true;
+    restoreClosedCabin();
     if (story.interior) story.interior.visible = true;
     story.beacon.visible = true;
     if (story.beam) story.beam.visible = true;
@@ -8766,6 +9898,31 @@ function boot(THREE) {
     document.getElementById("chase-hud").hidden = true;
   }
 
+  function restoreClosedCabin() {
+    if (!story) return;
+    if (story.cabin) {
+      story.cabin.visible = true;
+      story.cabin.traverse((obj) => { obj.visible = true; });
+    }
+    if (story.glass) {
+      story.glass.visible = true;
+      story.glass.traverse((obj) => { obj.visible = true; });
+    }
+  }
+
+  function clearOpenedCabin() {
+    if (!story) return;
+    if (story.cabin) {
+      story.cabin.visible = false;
+      story.cabin.traverse((obj) => { obj.visible = false; });
+    }
+    if (story.glass) {
+      story.glass.visible = false;
+      story.glass.traverse((obj) => { obj.visible = false; });
+    }
+    if (story.roofGlow) story.roofGlow.visible = false;
+  }
+
   function startRoofRip() {
     if (storyBeat.ripped) return;
     storyBeat.ripped = true;
@@ -8775,17 +9932,18 @@ function boot(THREE) {
     hidePrompt();
     setFocus(false);
     if (story.roofGlow) story.roofGlow.visible = false;
+    clearOpenedCabin();
     if (story.roof) {
       story.roof.rotation.set(0, 0, 0);
       story.roof.position.set(0, 0, 0);
     }
     if (story.roofMesh) {
       story.roofMesh.rotation.set(0, 0, 0);
-      story.roofMesh.position.set(0, 1.292, -0.23);
+      story.roofMesh.position.set(0, 1.278, -0.23);
     }
     if (story.roofLip) {
       story.roofLip.rotation.set(0, 0, 0);
-      story.roofLip.position.set(0, -0.028, -0.82);
+      story.roofLip.position.set(0, -0.028, -0.72);
     }
     stickStoryToCar();
     thirdPerson = true;
@@ -8811,6 +9969,37 @@ function boot(THREE) {
     story.webA.visible = true;
   }
 
+  function poseBackseatRobber() {
+    if (!story || !story.robber) return;
+    story.robber.visible = true;
+    story.robber.position.set(0.30, 0.34, -0.62);
+    story.robber.rotation.set(0.02, 0.04, 0);
+    story.robber.scale.setScalar(0.88);
+    const j = story.robber.userData.joints;
+    if (!j) return;
+    j.chest.rotation.set(0.08, 0.02, 0);
+    j.neck.rotation.set(-0.02, 0.02, 0);
+    j.head.rotation.set(-0.10, 0.04, 0);
+    j.upperL.rotation.set(-0.62, 0.18, 0.22);
+    j.upperR.rotation.set(-0.58, -0.16, -0.20);
+    j.foreL.rotation.set(-1.28, 0.08, 0.08);
+    j.foreR.rotation.set(-1.24, -0.06, -0.06);
+    j.handL.rotation.set(0.10, 0.03, 0.06);
+    j.handR.rotation.set(0.08, -0.03, -0.05);
+    j.thighL.rotation.set(-1.32, 0, 0.05);
+    j.thighR.rotation.set(-1.32, 0, -0.05);
+    j.shinL.rotation.set(1.38, 0, 0);
+    j.shinR.rotation.set(1.38, 0, 0);
+  }
+
+  function placeStoryLoot() {
+    if (!story || !story.bag) return;
+    story.bag.visible = true;
+    story.bag.position.set(-0.24, 0.76, -0.48);
+    story.bag.rotation.set(0.46, 0.08, 0.0);
+    story.bag.scale.setScalar(1.38);
+  }
+
   function boardStoryCar() {
     if (storyBeat.boarded) return;
     storyBeat.boarded = true;
@@ -8818,9 +10007,9 @@ function boot(THREE) {
     story.carSpeed = 0;
     if (story.driver) story.driver.visible = false;
     if (story.roof) story.roof.visible = false;
-    if (story.cabin) story.cabin.visible = false;
-    story.robber.visible = true;
-    if (story.bag) story.bag.visible = true;
+    clearOpenedCabin();
+    poseBackseatRobber();
+    placeStoryLoot();
     storyPhase = "backseat";
     cutKind = "backseat";
     cutT = 0;
@@ -8834,18 +10023,10 @@ function boot(THREE) {
     cutKind = "";
     driving = true;
     if (story.roof) story.roof.visible = false;
-    if (story.cabin) story.cabin.visible = false;
+    clearOpenedCabin();
     if (story.interior) story.interior.visible = true;
-    if (story.robber) {
-      story.robber.visible = true;
-      story.robber.scale.setScalar(1.16);
-      story.robber.rotation.set(0, Math.PI, 0);
-    }
-    if (story.bag) {
-      story.bag.visible = true;
-      story.bag.position.set(-0.3, 0.64, -0.46);
-      story.bag.scale.setScalar(1.22);
-    }
+    poseBackseatRobber();
+    placeStoryLoot();
     setFocus(true);
     document.getElementById("choice").hidden = false;
     document.getElementById("chase-hud").hidden = true;
@@ -9108,15 +10289,15 @@ function boot(THREE) {
     grounded = true;
     story.carSpeed = 0;
     if (story.roof) story.roof.visible = false;
-    if (story.cabin) story.cabin.visible = false;
+    clearOpenedCabin();
     if (story.interior) story.interior.visible = true;
     if (story.driver) story.driver.visible = false;
     story.robber.visible = choice !== "bridge";
     if (story.bag) story.bag.visible = choice !== "bridge";
     if (choice !== "bridge") {
-      story.robber.position.set(0.18, 0.62, -0.58);
+      story.robber.position.set(0.22, 0.50, -0.56);
       story.robber.rotation.set(0, 2.95, 0);
-      story.robber.scale.setScalar(1.28);
+      story.robber.scale.setScalar(1.16);
     }
   }
 
@@ -9135,28 +10316,28 @@ function boot(THREE) {
         story.roofMesh.visible = true;
         holdRipRoof();
       }
-      if (cutT > 1.15 && story.cabin) story.cabin.visible = false;
+      clearOpenedCabin();
       if (story.interior) story.interior.visible = true;
       if (story.driver) {
         story.driver.visible = true;
-        story.driver.rotation.set(0, 0.22, 0);
+        story.driver.rotation.set(0, 0.10, 0);
         fitStoryDriver(true);
       }
       if (cutT > 2.55) {
         if (story.roof) story.roof.visible = false;
         if (story.roofMesh) {
           story.roofMesh.visible = false;
-          story.roofMesh.position.set(0, 1.292, -0.23);
+          story.roofMesh.position.set(0, 1.278, -0.23);
           story.roofMesh.rotation.set(0, 0, 0);
         }
         if (story.roofLip) {
           story.roofLip.visible = false;
-          story.roofLip.position.set(0, -0.028, -0.82);
+          story.roofLip.position.set(0, -0.028, -0.72);
           story.roofLip.rotation.set(0, 0, 0);
         }
         storyPhase = "driver";
         cutKind = "";
-        if (story.cabin) story.cabin.visible = false;
+        clearOpenedCabin();
         storyBeat.driverPrompt = true;
         stickStoryToCar();
         const world = driverWorldPos();
@@ -9164,7 +10345,6 @@ function boot(THREE) {
         if (story.driver) {
           story.driver.visible = true;
           fitStoryDriver(true);
-          story.driver.rotation.set(0, 0.35, 0);
         }
         weapon = "web";
         wheelPick = "web";
@@ -9181,24 +10361,28 @@ function boot(THREE) {
       if (story.driver) {
         story.driver.visible = true;
         const u = Math.min(1, cutT / 1.35);
-        story.driver.traverse((obj) => {
-          if (!obj.isMesh) return;
-          if (obj.geometry && obj.geometry.type === "CapsuleGeometry" && obj.position.y < 0.25) {
-            obj.rotation.x = 0.15;
-            obj.position.z = 0.02;
-            obj.position.y = 0.18;
-          }
-        });
-        story.driver.scale.setScalar(1.16);
+        if (story.driver.userData.joints) {
+          const j = story.driver.userData.joints;
+          j.thighL.rotation.x = -0.42;
+          j.thighR.rotation.x = -0.28;
+          j.shinL.rotation.x = 0.55;
+          j.shinR.rotation.x = 0.42;
+          j.upperL.rotation.set(-0.35, 0.2, 0.85);
+          j.upperR.rotation.set(-0.55, -0.15, -0.95);
+          j.foreL.rotation.x = -0.35;
+          j.foreR.rotation.x = -0.28;
+          j.head.rotation.set(-0.18, 0.35, 0);
+        }
+        story.driver.scale.setScalar(1.08);
         story.driver.position.set(
-          story.car.position.x + fx * (0.35 + u * 1.15) + rx * (-0.15 - u * 2.15),
-          story.car.position.y + 1.22 + Math.sin(u * Math.PI) * 1.95,
-          story.car.position.z + fz * (0.35 + u * 1.15) + rz * (-0.15 - u * 2.15)
+          story.car.position.x + fx * (0.15 + u * 0.85) + rx * (-0.05 - u * 1.55),
+          story.car.position.y + 1.12 + Math.sin(u * Math.PI) * 1.55,
+          story.car.position.z + fz * (0.15 + u * 0.85) + rz * (-0.05 - u * 1.55)
         );
-        story.driver.rotation.set(u * 0.42, 0.55 + u * 0.65, u * 0.18);
-        story.driverWorld = { x: story.driver.position.x, y: story.driver.position.y + 0.95, z: story.driver.position.z };
+        story.driver.rotation.set(u * 0.18, -0.42 + u * 0.22, u * 0.08);
+        story.driverWorld = { x: story.driver.position.x, y: story.driver.position.y + 1.22, z: story.driver.position.z };
         const left = wristWorld(-1);
-        placeBeam(story.webA, left.x, left.y, left.z, story.driver.position.x, story.driver.position.y + 0.82, story.driver.position.z);
+        placeBeam(story.webA, left.x, left.y, left.z, story.driver.position.x, story.driver.position.y + 1.05, story.driver.position.z);
         story.webA.scale.x = 0.28;
         story.webA.scale.z = 0.28;
       }
@@ -9214,19 +10398,11 @@ function boot(THREE) {
     if (cutKind === "backseat" || storyPhase === "backseat") {
       driving = true;
       story.carSpeed = 0;
-      story.robber.visible = true;
-      if (story.bag) story.bag.visible = true;
+      poseBackseatRobber();
+      placeStoryLoot();
       if (story.roof) story.roof.visible = false;
-      if (story.cabin) story.cabin.visible = false;
+      clearOpenedCabin();
       if (story.interior) story.interior.visible = true;
-      story.robber.position.set(0.26, 0.54, -0.62);
-      story.robber.rotation.set(0.02, 0.12, 0);
-      story.robber.scale.setScalar(1.2);
-      if (story.bag) {
-        story.bag.position.set(-0.28, 0.64, -0.5);
-        story.bag.rotation.set(-0.22, 0.18, 0);
-        story.bag.scale.setScalar(1.18);
-      }
       hero.visible = false;
       storyBeat.backseat = true;
     if (cutT > 2.8) showStoryChoice();
@@ -9318,16 +10494,17 @@ function boot(THREE) {
       story.robber.visible = true;
       if (story.bag) story.bag.visible = true;
       story.robber.position.set(0.22, 0.54, -0.6);
-      story.robber.rotation.set(0.04, Math.PI, 0);
+      story.robber.rotation.set(0.04, 0.12, 0);
       story.robber.updateMatrixWorld(true);
       const robberFace = new THREE.Vector3();
       story.robber.getWorldPosition(robberFace);
       const faceYaw = Math.atan2(camera.position.x - robberFace.x, camera.position.z - robberFace.z);
       story.robber.rotation.y = faceYaw - story.car.rotation.y;
-      story.robber.scale.setScalar(1.22);
+      story.robber.scale.setScalar(1.14);
       if (story.bag) {
-        story.bag.position.set(-0.34, 0.56, -0.54);
-        story.bag.scale.setScalar(1.02);
+        story.bag.position.set(-0.30, 0.80, -0.44);
+        story.bag.rotation.set(0.58, 0.28, 0.04);
+        story.bag.scale.setScalar(1.28);
         story.bag.visible = true;
       }
       const shootA = Math.min(1, cutT / 0.5);
@@ -9494,11 +10671,16 @@ function boot(THREE) {
         };
       }
     }
-    if (zipHeld && !zipping && aimHit) {
+      if (zipHeld && !zipping && aimHit) {
       zipTarget.copy(aimHit.point);
       if (story.car.visible) {
         const d = Math.hypot(aimHit.point.x - story.car.position.x, aimHit.point.z - story.car.position.z);
         if (d < 10 || storyPhase === "pull") zipTarget.set(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
+      }
+      if (storyPhase === "pull") {
+        if (swinging) releaseWeb(0);
+        webLatched = true;
+        forceWeb = false;
       }
       if (!(story.car.visible && (storyPhase === "chase" || storyPhase === "pull"))) zipTarget.y = Math.max(zipTarget.y, 11.5);
       zipping = true;
@@ -9522,6 +10704,10 @@ function boot(THREE) {
       zipTarget.set(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
     } else {
       zipTarget.y = Math.max(zipTarget.y, 11.5);
+    }
+    if (storyPhase === "pull") {
+      if (swinging) releaseWeb(0);
+      webLatched = true;
     }
     zipT += dt;
     const left = wristWorld(-1);
@@ -9562,8 +10748,10 @@ function boot(THREE) {
       pos.y = zipFloor;
       if (vel.y < 0) vel.y = 2.4;
     }
+    if (storyPhase === "pull" && pos.y > story.car.position.y + 3.4) vel.y -= 22 * dt;
     const arriveDist = storyPhase === "pull" ? 4.6 : 3.4;
-    if (dist < arriveDist || (storyPhase === "pull" && Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z) < 3.2 && pos.y < story.car.position.y + 4.2)) {
+    const pullClose = storyPhase === "pull" && Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z) < 4.2 && pos.y < story.car.position.y + 8.5;
+    if (dist < arriveDist || pullClose || (storyPhase === "pull" && zipT > 1.6 && Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z) < 6.5)) {
       zipPhase = "arrive";
       finishZip(true);
       if (story.car.visible && storyPhase === "pull") landOnRoof();
@@ -9734,7 +10922,7 @@ function boot(THREE) {
           carX: story.car.position.x, carY: story.car.position.y, carZ: story.car.position.z,
           x: pos.x, y: pos.y, z: pos.z, pathIndex: story.pathIndex,
           carVisible: story.car.visible, heroVisible: hero.visible, choice, cutKind,
-          debugCam: (() => { const wr = wristWorld(1); const wl = wristWorld(-1); const foot = hero.userData.joints.ankleR ? hero.userData.joints.ankleR.getWorldPosition(new THREE.Vector3()) : null; return { x: camera.position.x, y: camera.position.y, z: camera.position.z, heroX: hero.position.x, heroY: hero.position.y, heroZ: hero.position.z, heroRotX: hero.rotation.x, swinging, grounded, webVisible: web.visible, wristR: { x: wr.x, y: wr.y, z: wr.z }, wristL: { x: wl.x, y: wl.y, z: wl.z }, footY: foot ? foot.y : null, shoulderR: hero.userData.joints.shoulderR.rotation.x, thirdPerson, fov: camera.fov, heroVisible: hero.visible, bodyVisible: !!(hero.userData.body && hero.userData.body.visible) }; })(),
+          debugCam: (() => { const wr = wristWorld(1); const wl = wristWorld(-1); const foot = hero.userData.joints.ankleR ? hero.userData.joints.ankleR.getWorldPosition(new THREE.Vector3()) : null; return { x: camera.position.x, y: camera.position.y, z: camera.position.z, heroX: hero.position.x, heroY: hero.position.y, heroZ: hero.position.z, heroRotX: hero.rotation.x, heroRotY: hero.rotation.y, swinging, grounded, webVisible: web.visible, wristR: { x: wr.x, y: wr.y, z: wr.z }, wristL: { x: wl.x, y: wl.y, z: wl.z }, footY: foot ? foot.y : null, footZ: foot ? foot.z : null, footX: foot ? foot.x : null, shoulderR: hero.userData.joints.shoulderR.rotation.x, thirdPerson, fov: camera.fov, heroVisible: hero.visible, bodyVisible: !!(hero.userData.body && hero.userData.body.visible) }; })(),
           prompt: document.getElementById("story-prompt").hidden ? "" : document.getElementById("story-prompt").textContent,
           chaseHud: !document.getElementById("chase-hud").hidden,
           choiceVisible: !document.getElementById("choice").hidden,
