@@ -315,8 +315,8 @@
     padding: 14px 18px; max-width: min(520px, 92vw); text-align: center;
     pointer-events: auto;
   }
-  #story-prompt { top: 18%; pointer-events: none; }
-  #choice { top: 32%; }
+  #story-prompt { top: 11%; pointer-events: none; }
+  #choice { top: 11%; }
   #story-end { top: auto; bottom: 26px; }
   #choice { display: flex; flex-direction: column; gap: 8px; }
   #choice[hidden], #story-end[hidden], #story-prompt[hidden], #chase-hud[hidden] { display: none !important; }
@@ -714,7 +714,16 @@ function boot(THREE) {
     for (let i = 0; i < mats.length; i++) if (mats[i]) mats[i].vertexColors = true;
   });
   if (story && story.warehouse) { flattenMeshes(story.warehouse); paletteMaterials(story.warehouse); shareMaterials(story.warehouse); mergeGroupMeshes(story.warehouse); }
-  if (story && story.bridge) { flattenMeshes(story.bridge); paletteMaterials(story.bridge); shareMaterials(story.bridge); mergeGroupMeshes(story.bridge); }
+    if (story && story.bridge) {
+      flattenMeshes(story.bridge);
+      shareMaterials(story.bridge);
+      mergeGroupMeshes(story.bridge);
+      story.bridge.traverse((obj) => {
+        if (!obj.isMesh) return;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      });
+    }
   if (story && story.webWrap) { flattenMeshes(story.webWrap); mergeGroupMeshes(story.webWrap); }
   if (gate && gate.group) {
     mergeGroupMeshes(gate.group);
@@ -726,7 +735,40 @@ function boot(THREE) {
   mergeBoneMeshes(hero.userData.joints.head);
   mergeBoneMeshes(hero.userData.joints.chest);
   if (story && story.car) { shareMaterials(story.car); mergeGroupMeshes(story.car); }
-  if (story && story.robber) { bakeMeshColors(story.robber); mergeGroupMeshes(story.robber); }
+  if (story && story.roofMesh) {
+    story.roofMesh.material = story.roofMesh.material.clone();
+    story.roofMesh.userData.baseMat = story.roofMesh.material;
+  }
+  if (story && story.roofLip) {
+    story.roofLip.material = story.roofLip.material.clone();
+    story.roofLip.userData.baseMat = story.roofLip.material;
+  }
+  if (story && story.robber) shareMaterials(story.robber);
+  if (story && story.driver) shareMaterials(story.driver);
+  if (story && story.bag) shareMaterials(story.bag);
+  if (story && story.interior) { shareMaterials(story.interior); mergeGroupMeshes(story.interior); }
+  if (story && story.cabin) { shareMaterials(story.cabin); mergeGroupMeshes(story.cabin); }
+  if (story && story.roofGlow) {
+    story.roofGlow.visible = false;
+    story.roofGlow.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      obj.material = obj.material.clone();
+      obj.material.transparent = true;
+      obj.material.depthWrite = false;
+      obj.frustumCulled = false;
+    });
+    const rim = story.roofGlow.children[0];
+    if (rim && rim.material) story.roofGlow.userData.rimMat = rim.material;
+    const wash = story.roofGlow.children[story.roofGlow.children.length - 1];
+    if (wash && wash.material) story.roofGlow.userData.washMat = wash.material;
+  }
+  if (story && story.bag) {
+    story.bag.visible = true;
+    story.bag.traverse((obj) => { if (obj.isMesh) obj.visible = true; });
+    shareMaterials(story.bag);
+    mergeGroupMeshes(story.bag);
+    story.bag.visible = false;
+  }
   if (story && story.police) {
     for (let i = 0; i < story.police.length; i++) {
       story.police[i].userData.siren.userData.keepMaterial = true;
@@ -796,7 +838,16 @@ function boot(THREE) {
   let drawScene = true;
   let cutT = 0;
   let choice = "";
-  let storyBeat = { swingPrompt: false, swung: false, flipPrompt: false, chased: false, caught: false };
+  let storyBeat = {
+    drop: false, swingPrompt: false, swung: false, flipPrompt: false, pullPrompt: false,
+    roofPrompt: false, ripped: false, driverPrompt: false, driverOut: false, boarded: false,
+    backseat: false, caught: false, roofHits: 0
+  };
+  let dropT = 0;
+  let cutKind = "";
+  let introSwing = false;
+  let roofPulse = 0;
+  let storyAim = null;
   const FLIP_DUR = 0.9;
   let coyote = COYOTE;
   let jumpBuffer = 0;
@@ -901,7 +952,7 @@ function boot(THREE) {
   function isPaused() {
     if (automated || touchMode) return false;
     if (!sessionStarted || finished) return false;
-    if (storyPhase === "choice" || storyPhase === "cutscene" || storyPhase === "done") return false;
+    if (storyPhase === "choice" || storyPhase === "cutscene" || storyPhase === "done" || storyPhase === "backseat") return false;
     return document.pointerLockElement !== canvas;
   }
 
@@ -946,6 +997,10 @@ function boot(THREE) {
     punchT = 0;
     driving = false;
     wheelOpen = false;
+    introSwing = false;
+    dropT = 0;
+    cutKind = "";
+    roofPulse = 0;
     setFocus(false);
     airTime = 0;
     fallSpeed = 0;
@@ -1005,9 +1060,8 @@ function boot(THREE) {
 
   function onMouseMove(e) {
     if (wheelOpen) {
-      wheelPick = e.movementY < 0 || wheelPick === "web" && e.clientY < window.innerHeight / 2 ? "web" : "fist";
-      if (e.movementY > 2) wheelPick = "fist";
-      if (e.movementY < -2) wheelPick = "web";
+      if (e.movementY > 1) wheelPick = "fist";
+      else if (e.movementY < -1) wheelPick = "web";
       document.querySelector("#wheel .web").classList.toggle("pick", wheelPick === "web");
       document.querySelector("#wheel .fist").classList.toggle("pick", wheelPick === "fist");
     }
@@ -1183,9 +1237,13 @@ function boot(THREE) {
   }
 
   function step(dt) {
-    if (storyPhase === "cutscene" || storyPhase === "done") {
+    if (storyPhase === "cutscene" || storyPhase === "done" || storyPhase === "backseat" || storyPhase === "rip") {
       vel.set(0, 0, 0);
+      if (storyPhase === "rip") stickStoryToCar();
       return;
+    }
+    if (storyPhase === "roof" || storyPhase === "rip" || storyPhase === "driver") {
+      stickStoryToCar();
     }
     const can = sessionStarted && !finished && !isPaused();
     let forward = 0;
@@ -1212,7 +1270,8 @@ function boot(THREE) {
     _wish.set(_flat.x * forward + _right.x * strafe, 0, _flat.z * forward + _right.z * strafe);
 
     if (can) {
-      const held = (webMouse || webTouch || forceWeb) && weapon === "web";
+      const held = ((webMouse || webTouch || forceWeb) && weapon === "web") || introSwing
+        || storyPhase === "tutorial2" || (storyPhase === "pull" && !storyBeat.caught);
       if (flipEdge) {
         flipEdge = false;
         const airborne = !grounded || pos.y > groundHeight(pos.x, pos.z) + EYE + 0.2;
@@ -1236,6 +1295,9 @@ function boot(THREE) {
       if (punchEdge) {
         punchEdge = false;
         tryPunch();
+      }
+      if (storyPhase === "driver" && (webMouse || webTouch || forceWeb) && weapon === "web" && !webLatched) {
+        if (tryWebDriver()) webLatched = true;
       }
       if (punchT > 0) punchT = Math.max(0, punchT - dt);
       updateZip(dt);
@@ -1268,7 +1330,9 @@ function boot(THREE) {
       if (!held) {
         if (swinging) releaseWeb(RELEASE_BOOST);
         webLatched = false;
-      } else if (!swinging && !webLatched && tryAttach()) {
+      } else if (!swinging && !webLatched && storyPhase !== "roof" && storyPhase !== "rip" && storyPhase !== "driver" && !(storyPhase === "pull" && zipping) && tryAttach()) {
+        webLatched = true;
+      } else if (!swinging && !webLatched && storyPhase === "driver" && tryWebDriver()) {
         webLatched = true;
       }
       if (jumpBuffer > 0) {
@@ -1412,6 +1476,7 @@ function boot(THREE) {
       vel.set(0, 0, 0);
       swinging = false;
     }
+    if (storyPhase === "roof" || storyPhase === "rip" || storyPhase === "driver") stickStoryToCar();
   }
 
   function moveOnGround(dt) {
@@ -1817,6 +1882,7 @@ function boot(THREE) {
       if (oy < 42 && Math.abs(ox - bx) < 14.5 && Math.abs(oz - bz) < 108) {
         if (Math.abs(oz - (bz - 38)) < 7.2 || Math.abs(oz - (bz + 38)) < 7.2) return true;
       }
+      if (oy < 9.2 && Math.abs(ox - bx) < 12.2 && (Math.abs(oz - (bz - 96)) < 6.2 || Math.abs(oz - (bz + 96)) < 6.2)) return true;
     }
     if (story && story.warehouse) {
       const wx = story.warehouse.position.x;
@@ -1870,22 +1936,219 @@ function boot(THREE) {
       camera.position.set(photoCam.x, photoCam.y, photoCam.z);
       camera.up.set(0, 1, 0);
       camera.lookAt(photoCam.lx, photoCam.ly, photoCam.lz);
-    } else if ((storyPhase === "cutscene" || storyPhase === "done") && story && story.car) {
-      const cx = story.car.position.x;
-      const cy = story.car.position.y;
-      const cz = story.car.position.z;
-      if (choice === "bridge") {
-        camera.position.set(story.bridge.position.x + 8.6, 11.6, story.bridge.position.z - 16.4);
+    } else if ((storyPhase === "cutscene" || storyPhase === "done" || storyPhase === "backseat" || storyPhase === "rip") && story && story.car) {
+      const fx = Math.sin(story.carYaw);
+      const fz = Math.cos(story.carYaw);
+      const rx = Math.cos(story.carYaw);
+      const rz = -Math.sin(story.carYaw);
+      if (cutKind === "rip" || storyPhase === "rip") {
+        frameRipCamera();
+      } else if (cutKind === "driver") {
+        const dx = story.driverWorld ? story.driverWorld.x : story.car.position.x;
+        const dy = story.driverWorld ? story.driverWorld.y : 1.2;
+        const dz = story.driverWorld ? story.driverWorld.z : story.car.position.z;
+        const s = story.car.scale.x || 1;
+        camera.position.set(
+          story.car.position.x - fx * 0.55 * s + rx * 2.35 * s,
+          story.car.position.y + 2.05 * s,
+          story.car.position.z - fz * 0.55 * s + rz * 2.35 * s
+        );
+        camera.lookAt(dx, dy, dz);
+      } else if (cutKind === "backseat" || storyPhase === "backseat") {
+        story.car.updateMatrixWorld(true);
+        const cam = story.car.localToWorld(new THREE.Vector3(-0.22, 2.18, 0.02));
+        const look = story.car.localToWorld(new THREE.Vector3(-0.22, 1.08, -0.46));
+        camera.position.copy(cam);
+        camera.lookAt(look);
+      } else if (choice === "bridge") {
+        camera.position.set(
+          story.bridge.position.x + 11.4,
+          12.4,
+          story.bridge.position.z - 14.6
+        );
         camera.lookAt(
-          story.car.position.x * 0.55 + pos.x * 0.45,
-          Math.max(11.2, story.car.position.y * 0.55 + pos.y * 0.28 + 0.6),
-          story.car.position.z * 0.55 + pos.z * 0.45
+          story.car.position.x * 0.55 + (story.bridge.position.x + 6.2) * 0.45,
+          11.4,
+          story.car.position.z * 0.55 + (story.bridge.position.z - 4.2) * 0.45
         );
       } else {
-        camera.position.set(story.car.position.x + 4.4, 2.15, story.car.position.z + 4.8);
-        camera.lookAt(story.car.position.x + 0.35, 1.12, story.car.position.z - 0.35);
+        const robberLook = new THREE.Vector3(
+          story.car.position.x - fx * 0.42,
+          story.car.position.y + 1.18,
+          story.car.position.z - fz * 0.42
+        );
+        if (story.robber) {
+          story.robber.updateMatrixWorld(true);
+          story.robber.getWorldPosition(robberLook);
+          robberLook.y += 0.62;
+        }
+        camera.position.set(
+          story.car.position.x - fx * 2.85 - rx * 1.55,
+          story.car.position.y + 2.92,
+          story.car.position.z - fz * 2.85 - rz * 1.55
+        );
+        camera.lookAt(
+          robberLook.x * 0.62 + story.car.position.x * 0.38,
+          robberLook.y + 0.02,
+          robberLook.z * 0.62 + story.car.position.z * 0.38
+        );
       }
       camera.up.set(0, 1, 0);
+    } else if (storyPhase === "drop" && story && story.car) {
+      const fx = -Math.sin(yaw);
+      const fz = -Math.cos(yaw);
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+      const tries = [
+        [pos.x - fx * 5.4 + rx * 3.15, pos.y + 0.85, pos.z - fz * 5.4 + rz * 3.15],
+        [pos.x - fx * 5.4 - rx * 3.15, pos.y + 0.85, pos.z - fz * 5.4 - rz * 3.15],
+        [pos.x - fx * 6.2 + rx * 2.4, pos.y + 1.25, pos.z - fz * 6.2 + rz * 2.4],
+        [pos.x - fx * 4.8, pos.y + 1.65, pos.z - fz * 4.8]
+      ];
+      let camX = tries[0][0];
+      let camY = tries[0][1];
+      let camZ = tries[0][2];
+      for (let i = 0; i < tries.length; i++) {
+        if (!cameraBlocked(tries[i][0], tries[i][1], tries[i][2])) {
+          camX = tries[i][0];
+          camY = tries[i][1];
+          camZ = tries[i][2];
+          break;
+        }
+      }
+      camera.position.set(camX, camY, camZ);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(
+        pos.x * 0.58 + story.car.position.x * 0.42,
+        pos.y - 1.35,
+        pos.z * 0.58 + story.car.position.z * 0.42
+      );
+    } else if (storyPhase === "tutorial1" && story && story.car) {
+      const aimX = storyAim ? storyAim.x : pos.x - Math.sin(yaw) * 22;
+      const aimY = storyAim ? storyAim.y : pos.y + 3.2;
+      const aimZ = storyAim ? storyAim.z : pos.z - Math.cos(yaw) * 22;
+      const ax = aimX - pos.x;
+      const az = aimZ - pos.z;
+      const al = Math.hypot(ax, az) || 1;
+      const fx = ax / al;
+      const fz = az / al;
+      const rx = -fz;
+      const rz = fx;
+      const tries = [
+        [pos.x - fx * 7.4 + rx * 1.55, pos.y + 1.15, pos.z - fz * 7.4 + rz * 1.55],
+        [pos.x - fx * 7.4 - rx * 1.55, pos.y + 1.15, pos.z - fz * 7.4 - rz * 1.55],
+        [pos.x - fx * 8.2 + rx * 2.15, pos.y + 1.45, pos.z - fz * 8.2 + rz * 2.15],
+        [pos.x - fx * 8.2 - rx * 2.15, pos.y + 1.45, pos.z - fz * 8.2 - rz * 2.15],
+        [pos.x - fx * 6.2, pos.y + 1.55, pos.z - fz * 6.2]
+      ];
+      let camX = tries[0][0];
+      let camY = tries[0][1];
+      let camZ = tries[0][2];
+      for (let i = 0; i < tries.length; i++) {
+        if (!cameraBlocked(tries[i][0], tries[i][1], tries[i][2])) {
+          camX = tries[i][0];
+          camY = tries[i][1];
+          camZ = tries[i][2];
+          break;
+        }
+      }
+      camera.position.set(camX, camY, camZ);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(aimX, aimY, aimZ);
+    } else if (storyPhase === "tutorial2" && story && story.car) {
+      const tx = story.car.position.x - pos.x;
+      const tz = story.car.position.z - pos.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      const fx = tx / tl;
+      const fz = tz / tl;
+      const sx = -fz;
+      const sz = fx;
+      const tries = [
+        [pos.x - fx * 6.4 + sx * 2.2, pos.y + 0.85, pos.z - fz * 6.4 + sz * 2.2],
+        [pos.x - fx * 6.4 - sx * 2.2, pos.y + 0.85, pos.z - fz * 6.4 - sz * 2.2],
+        [pos.x - fx * 5.2 + sx * 3.4, pos.y + 1.15, pos.z - fz * 5.2 + sz * 3.4],
+        [pos.x - fx * 5.2 - sx * 3.4, pos.y + 1.15, pos.z - fz * 5.2 - sz * 3.4],
+        [pos.x - fx * 7.2, pos.y + 1.6, pos.z - fz * 7.2]
+      ];
+      let camX = tries[0][0];
+      let camY = tries[0][1];
+      let camZ = tries[0][2];
+      for (let i = 0; i < tries.length; i++) {
+        if (!cameraBlocked(tries[i][0], tries[i][1], tries[i][2])) {
+          camX = tries[i][0];
+          camY = tries[i][1];
+          camZ = tries[i][2];
+          break;
+        }
+      }
+      camera.position.set(camX, camY, camZ);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(
+        pos.x * 0.42 + story.car.position.x * 0.58,
+        pos.y * 0.52 + story.car.position.y * 0.18 + 1.05,
+        pos.z * 0.42 + story.car.position.z * 0.58
+      );
+    } else if ((storyPhase === "roof" || storyPhase === "driver") && story && story.car) {
+      const fx = Math.sin(story.carYaw);
+      const fz = Math.cos(story.carYaw);
+      const rx = Math.cos(story.carYaw);
+      const rz = -Math.sin(story.carYaw);
+      if (storyPhase === "driver") {
+        const world = driverWorldPos();
+        story.car.updateMatrixWorld(true);
+        const cam = story.car.localToWorld(new THREE.Vector3(-0.22, 1.52, 1.28));
+        camera.position.copy(cam);
+        camera.lookAt(world.x, world.y - 0.02, world.z);
+      } else {
+        story.car.updateMatrixWorld(true);
+        let cam = story.car.localToWorld(new THREE.Vector3(2.55, 2.85, -2.15));
+        if (cameraBlocked(cam.x, cam.y, cam.z)) cam = story.car.localToWorld(new THREE.Vector3(-2.85, 2.95, -2.35));
+        const look = story.car.localToWorld(new THREE.Vector3(0.0, 1.72, 0.02));
+        camera.position.copy(cam);
+        camera.lookAt(look);
+      }
+      camera.up.set(0, 1, 0);
+    } else if (storyPhase === "pull" && story && story.car) {
+      const fx = Math.sin(story.carYaw);
+      const fz = Math.cos(story.carYaw);
+      const rx = Math.cos(story.carYaw);
+      const rz = -Math.sin(story.carYaw);
+      const tries = [
+        [story.car.position.x - fx * 11.2 - rx * 6.4, story.car.position.y + 5.4, story.car.position.z - fz * 11.2 - rz * 6.4],
+        [story.car.position.x - fx * 11.2 + rx * 6.4, story.car.position.y + 5.4, story.car.position.z - fz * 11.2 + rz * 6.4],
+        [story.car.position.x - fx * 9.4 - rx * 7.2, story.car.position.y + 6.1, story.car.position.z - fz * 9.4 - rz * 7.2],
+        [pos.x - fx * 6.2, pos.y + 1.1, pos.z - fz * 6.2]
+      ];
+      let camX = tries[0][0];
+      let camY = tries[0][1];
+      let camZ = tries[0][2];
+      for (let i = 0; i < tries.length; i++) {
+        if (!cameraBlocked(tries[i][0], tries[i][1], tries[i][2])) {
+          camX = tries[i][0];
+          camY = tries[i][1];
+          camZ = tries[i][2];
+          break;
+        }
+      }
+      camera.position.set(camX, camY, camZ);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(
+        pos.x * 0.46 + story.car.position.x * 0.54,
+        story.car.position.y + 3.15,
+        pos.z * 0.46 + story.car.position.z * 0.54
+      );
+    } else if (storyPhase === "choice" && driving && story && story.car) {
+      const fx = Math.sin(story.carYaw);
+      const fz = Math.cos(story.carYaw);
+      const rx = Math.cos(story.carYaw);
+      const rz = -Math.sin(story.carYaw);
+      camera.position.set(
+        story.car.position.x - fx * 4.85 + rx * 1.55,
+        story.car.position.y + 3.55,
+        story.car.position.z - fz * 4.85 + rz * 1.55
+      );
+      camera.up.set(0, 1, 0);
+      camera.lookAt(story.car.position.x - fx * 0.55, story.car.position.y + 0.92, story.car.position.z - fz * 0.55);
     } else if (driving && story && story.car) {
       const fx = Math.sin(story.carYaw);
       const fz = Math.cos(story.carYaw);
@@ -1918,7 +2181,7 @@ function boot(THREE) {
         sideX = -climbWall.nz;
         sideZ = climbWall.nx;
       }
-      const chasing = !!(story && story.car && story.car.visible && !driving && !climbing && !flipping && !zipping && !swinging && (storyPhase === "chase" || storyPhase === "tutorial2" || storyPhase === "swing" || storyPhase === "tutorial1"));
+      const chasing = !!(story && story.car && story.car.visible && !driving && !climbing && !flipping && !zipping && !swinging && (storyPhase === "chase" || storyPhase === "tutorial2" || storyPhase === "swing" || storyPhase === "drop" || storyPhase === "pull"));
       if (chasing) {
         const tx = story.car.position.x - pos.x;
         const tz = story.car.position.z - pos.z;
@@ -2040,6 +2303,12 @@ function boot(THREE) {
     }
     camera.updateMatrixWorld();
     poseHero();
+    holdRipRoof();
+    if (!photoCam && (cutKind === "rip" || storyPhase === "rip") && story && story.car) {
+      frameRipCamera();
+      camera.up.set(0, 1, 0);
+      camera.updateMatrixWorld();
+    }
   }
 
   function rayHitAabb(ox, oy, oz, dx, dy, dz, c, far) {
@@ -2122,6 +2391,14 @@ function boot(THREE) {
       const carHits = raycaster.intersectObject(story.car, true);
       if (carHits.length && (!aimHit || carHits[0].distance < aimHit.distance)) aimHit = carHits[0];
     }
+    if (story && story.driver && story.driver.visible) {
+      raycaster.set(new THREE.Vector3(ox, oy, oz), new THREE.Vector3(dx, dy, dz));
+      const driverHits = raycaster.intersectObject(story.driver, true);
+      if (driverHits.length && (!aimHit || driverHits[0].distance <= (aimHit.distance || 0) + 0.55)) {
+        aimHit = driverHits[0];
+        aimHit.driver = true;
+      }
+    }
     if (!aimHit && thirdPerson) {
       camera.getWorldDirection(_fwd);
       aimHit = raycastCity(camera.position.x, camera.position.y, camera.position.z, _fwd.x, _fwd.y, _fwd.z, WEB_RANGE + 8);
@@ -2129,7 +2406,7 @@ function boot(THREE) {
     const dist = aimHit ? aimHit.distance : Infinity;
     const valid = !!aimHit && dist >= MIN_ATTACH && dist <= WEB_RANGE;
     const far = !!aimHit && dist > WEB_RANGE;
-    const hideCross = driving || storyPhase === "choice" || storyPhase === "cutscene" || storyPhase === "done";
+    const hideCross = driving || storyPhase === "choice" || storyPhase === "cutscene" || storyPhase === "done" || storyPhase === "backseat" || storyPhase === "rip";
     crosshair.style.display = hideCross ? "none" : "";
     crosshair.classList.toggle("active", swinging);
     crosshair.classList.toggle("valid", valid && !swinging);
@@ -3195,6 +3472,337 @@ function boot(THREE) {
     const tex = finishTexture(c);
     tex.repeat.set(420, 420);
     return tex;
+  }
+
+  function paintBridgeAsphalt() {
+    const S = 512;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const rng = mulberry32(1904);
+    g.fillStyle = "#2a2d31";
+    g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 22000; i++) {
+      const v = 34 + (rng() * 38 | 0);
+      g.fillStyle = "rgba(" + v + "," + (v + 1) + "," + (v + 3) + "," + (0.35 + rng() * 0.4) + ")";
+      g.fillRect(rng() * S, rng() * S, 1 + rng() * 2.2, 1 + rng() * 2.2);
+    }
+    g.fillStyle = "rgba(16,18,22,0.28)";
+    for (let i = 0; i < 22; i++) g.fillRect(rng() * S, rng() * S, 28 + rng() * 90, 8 + rng() * 18);
+    g.strokeStyle = "rgba(18,20,24,0.35)";
+    g.lineWidth = 1.2;
+    for (let i = 0; i < 10; i++) {
+      g.beginPath();
+      let x = rng() * S;
+      let y = rng() * S;
+      g.moveTo(x, y);
+      for (let k = 0; k < 6; k++) {
+        x += (rng() - 0.5) * 40;
+        y += (rng() - 0.4) * 30;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    return finishTexture(c);
+  }
+
+  function paintBridgePlanks() {
+    const S = 512;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const rng = mulberry32(1905);
+    const plank = 28;
+    g.fillStyle = "#1c120c";
+    g.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y += plank) {
+      const tone = 48 + (rng() * 28 | 0);
+      g.fillStyle = "rgb(" + (tone + 28) + "," + (tone + 8) + "," + Math.max(14, tone - 12) + ")";
+      g.fillRect(0, y + 2, S, plank - 3);
+      g.fillStyle = "rgba(10,7,5,0.96)";
+      g.fillRect(0, y, S, 4);
+      g.fillStyle = "rgba(186,148,96,0.22)";
+      g.fillRect(0, y + 4, S, 1);
+      g.fillStyle = "rgba(28,18,12,0.28)";
+      g.fillRect(0, y + plank - 4, S, 2);
+      for (let x = 14; x < S; x += 38 + (rng() * 16 | 0)) {
+        g.fillStyle = "rgba(18,12,8,0.7)";
+        g.beginPath();
+        g.arc(x, y + plank * 0.52, 1.8, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = "rgba(92,74,52,0.35)";
+        g.beginPath();
+        g.arc(x - 0.4, y + plank * 0.48, 0.7, 0, Math.PI * 2);
+        g.fill();
+      }
+      for (let i = 0; i < 14; i++) {
+        g.strokeStyle = "rgba(48,32,20," + (0.18 + rng() * 0.22) + ")";
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(rng() * S, y + 5);
+        g.bezierCurveTo(rng() * S, y + 10, rng() * S, y + plank - 8, rng() * S, y + plank - 5);
+        g.stroke();
+      }
+      if (rng() > 0.55) {
+        g.fillStyle = "rgba(36,28,22," + (0.12 + rng() * 0.16) + ")";
+        g.fillRect(rng() * S, y + 6, 40 + rng() * 90, 8 + rng() * 10);
+      }
+    }
+    return finishTexture(c);
+  }
+
+  function paintBridgeGranite() {
+    const S = 512;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const rng = mulberry32(1906);
+    g.fillStyle = "#3e3a36";
+    g.fillRect(0, 0, S, S);
+    const rows = 14;
+    const rh = S / rows;
+    for (let y = 0; y < rows; y++) {
+      const offset = y % 2 ? 26 : 0;
+      for (let x = -52; x < S; x += 52) {
+        const v = 78 + (rng() * 24 | 0);
+        g.fillStyle = "rgb(" + v + "," + (v - 5) + "," + (v - 14) + ")";
+        g.fillRect(x + offset + 1, y * rh + 1, 50, rh - 2);
+      }
+    }
+    for (let i = 0; i < 80; i++) {
+      g.fillStyle = "rgba(48,44,40," + (0.08 + rng() * 0.12) + ")";
+      g.fillRect(rng() * S, rng() * S, 8 + rng() * 22, 4 + rng() * 10);
+    }
+    return finishTexture(c);
+  }
+
+  function paintDuffelFabric() {
+    const S = 256;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const rng = mulberry32(1907);
+    g.fillStyle = "#4a5638";
+    g.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y += 3) {
+      g.fillStyle = y % 6 === 0 ? "rgba(18,24,16,0.28)" : "rgba(168,184,132,0.16)";
+      g.fillRect(0, y, S, 1);
+    }
+    for (let x = 0; x < S; x += 3) {
+      g.fillStyle = "rgba(22,30,18,0.16)";
+      g.fillRect(x, 0, 1, S);
+    }
+    for (let i = 0; i < 90; i++) {
+      g.fillStyle = "rgba(18,24,16," + (0.08 + rng() * 0.12) + ")";
+      g.fillRect(rng() * S, rng() * S, 6 + rng() * 22, 2 + rng() * 8);
+    }
+    g.strokeStyle = "rgba(186,198,142,0.32)";
+    g.lineWidth = 1.4;
+    g.setLineDash([5, 4]);
+    g.strokeRect(10, 10, S - 20, S - 20);
+    g.setLineDash([]);
+    return finishTexture(c);
+  }
+
+  function paintClothWeave(base) {
+    const S = 256;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    g.fillStyle = base;
+    g.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y += 2) {
+      g.fillStyle = y % 4 === 0 ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.05)";
+      g.fillRect(0, y, S, 1);
+    }
+    for (let x = 0; x < S; x += 2) {
+      g.fillStyle = "rgba(0,0,0,0.06)";
+      g.fillRect(x, 0, 1, S);
+    }
+    const tex = finishTexture(c);
+    tex.repeat.set(2.4, 2.4);
+    return tex;
+  }
+
+  function paintCrookFace(skinHex, masked) {
+    const S = 512;
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d");
+    const rng = mulberry32(masked ? 1911 : 1912);
+    if (masked) {
+      g.fillStyle = "#3a4450";
+      g.fillRect(0, 0, S, S);
+      for (let y = 0; y < S; y += 2) {
+        g.fillStyle = y % 4 === 0 ? "rgba(18,24,32,0.38)" : "rgba(168,180,192,0.22)";
+        g.fillRect(0, y, S, 1);
+      }
+      for (let x = 0; x < S; x += 3) {
+        g.fillStyle = "rgba(28,36,46,0.16)";
+        g.fillRect(x, 0, 1, S);
+      }
+      g.fillStyle = "rgba(24,30,38,0.28)";
+      g.fillRect(S * 0.485, 0, S * 0.03, S);
+      const shade = g.createRadialGradient(S * 0.5, S * 0.58, 18, S * 0.5, S * 0.62, 170);
+      shade.addColorStop(0, "rgba(120,132,146,0.10)");
+      shade.addColorStop(1, "rgba(28,34,42,0.18)");
+      g.fillStyle = shade;
+      g.fillRect(0, 0, S, S);
+    } else {
+      g.fillStyle = skinHex;
+      g.fillRect(0, 0, S, S);
+      for (let i = 0; i < 3200; i++) {
+        const v = 28 + (rng() * 22 | 0);
+        g.fillStyle = "rgba(" + v + "," + Math.max(0, v - 12) + "," + Math.max(0, v - 18) + "," + (0.035 + rng() * 0.05) + ")";
+        g.fillRect(rng() * S, rng() * S, 1 + rng() * 2, 1 + rng() * 2);
+      }
+      const cheek = g.createRadialGradient(S * 0.5, S * 0.60, 16, S * 0.5, S * 0.62, 130);
+      cheek.addColorStop(0, "rgba(176,104,84,0.18)");
+      cheek.addColorStop(1, "rgba(92,52,40,0.0)");
+      g.fillStyle = cheek;
+      g.fillRect(0, 0, S, S);
+      g.fillStyle = "rgba(92,58,46,0.20)";
+      g.beginPath();
+      g.ellipse(S * 0.5, S * 0.80, 48, 28, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "rgba(72,46,38,0.12)";
+      g.fillRect(0, 0, S, S * 0.42);
+    }
+    const faceX = S * 0.5;
+    const eyeY = S * 0.612;
+    const mouthY = S * 0.778;
+    function almond(cx, cy, rx, ry, fill) {
+      g.fillStyle = fill;
+      g.beginPath();
+      g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    if (masked) {
+      g.fillStyle = "rgba(22,28,34,0.28)";
+      g.beginPath();
+      g.ellipse(faceX, S * 0.70, 78, 92, 0, 0, Math.PI * 2);
+      g.fill();
+      [-1, 1].forEach((sign) => {
+        const cx = faceX + sign * 52;
+        almond(cx, eyeY, 36, 20, "#0a0c10");
+        almond(cx, eyeY + 0.6, 28, 15, "#f7f3ec");
+        almond(cx + sign * 1.2, eyeY + 0.8, 10.5, 10.2, "#2f5a44");
+        almond(cx + sign * 1.2, eyeY + 0.8, 4.6, 4.6, "#100e0c");
+        almond(cx + sign * 3.4, eyeY - 3.2, 2.4, 2.4, "rgba(255,255,255,0.96)");
+        g.strokeStyle = "rgba(18,22,28,0.95)";
+        g.lineWidth = 4.2;
+        g.beginPath();
+        g.ellipse(cx, eyeY, 30, 16, 0, 0, Math.PI * 2);
+        g.stroke();
+        g.strokeStyle = "rgba(22,28,36,0.7)";
+        g.lineWidth = 3.0;
+        g.beginPath();
+        g.moveTo(cx - 22, eyeY - 18);
+        g.quadraticCurveTo(cx, eyeY - 26, cx + 22, eyeY - 16);
+        g.stroke();
+      });
+      g.fillStyle = "rgba(28,34,42,0.34)";
+      g.beginPath();
+      g.ellipse(faceX, S * 0.678, 9, 14, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#1a1412";
+      g.beginPath();
+      g.ellipse(faceX, mouthY + 1, 18, 8, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#c4a090";
+      g.beginPath();
+      g.ellipse(faceX, mouthY + 1.6, 11, 4.2, 0, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      g.fillStyle = "rgba(92,58,46,0.10)";
+      g.beginPath();
+      g.ellipse(faceX, S * 0.70, 86, 100, 0, 0, Math.PI * 2);
+      g.fill();
+      [-1, 1].forEach((sign) => {
+        const cx = faceX + sign * 46;
+        g.fillStyle = "rgba(96,58,46,0.22)";
+        g.beginPath();
+        g.ellipse(cx, eyeY + 6, 24, 11, 0, 0, Math.PI * 2);
+        g.fill();
+        almond(cx, eyeY, 24, 13, "#f7f2ea");
+        almond(cx + sign * 0.6, eyeY + 0.5, 9.4, 9.2, "#2a4636");
+        almond(cx + sign * 0.6, eyeY + 0.5, 4.2, 4.2, "#12100e");
+        almond(cx + sign * 2.4, eyeY - 2.2, 1.8, 1.8, "rgba(255,255,255,0.92)");
+        g.strokeStyle = "rgba(62,38,30,0.7)";
+        g.lineWidth = 1.8;
+        g.beginPath();
+        g.ellipse(cx, eyeY, 18, 9, 0, 0, Math.PI * 2);
+        g.stroke();
+        g.strokeStyle = "#2a1a14";
+        g.lineWidth = 3.4;
+        g.beginPath();
+        g.moveTo(cx - 18, eyeY - 16);
+        g.quadraticCurveTo(cx, eyeY - 22, cx + 18, eyeY - 14);
+        g.stroke();
+      });
+      g.fillStyle = "rgba(132,84,66,0.34)";
+      g.beginPath();
+      g.moveTo(faceX, S * 0.640);
+      g.quadraticCurveTo(faceX + 11, S * 0.728, faceX, S * 0.762);
+      g.quadraticCurveTo(faceX - 11, S * 0.728, faceX, S * 0.640);
+      g.fill();
+      almond(faceX - 7, S * 0.756, 3.6, 2.1, "rgba(70,40,34,0.55)");
+      almond(faceX + 7, S * 0.756, 3.6, 2.1, "rgba(70,40,34,0.55)");
+      g.fillStyle = "#8a403c";
+      g.beginPath();
+      g.ellipse(faceX, mouthY, 20, 6.2, 0, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "rgba(62,30,28,0.78)";
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.moveTo(faceX - 13, mouthY);
+      g.quadraticCurveTo(faceX, mouthY + 2.2, faceX + 13, mouthY);
+      g.stroke();
+      g.fillStyle = "rgba(72,46,38,0.14)";
+      g.beginPath();
+      g.ellipse(faceX, S * 0.848, 22, 8, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    const tex = finishTexture(c);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(1, 1);
+    return tex;
+  }
+
+  function paintCashBill() {
+    const c = document.createElement("canvas");
+    c.width = 128;
+    c.height = 64;
+    const g = c.getContext("2d");
+    g.fillStyle = "#7fbf62";
+    g.fillRect(0, 0, 128, 64);
+    g.fillStyle = "#5ea348";
+    g.fillRect(3, 3, 122, 58);
+    g.strokeStyle = "#1f6a32";
+    g.lineWidth = 2.4;
+    g.strokeRect(5, 5, 118, 54);
+    g.strokeStyle = "#3d8a48";
+    g.lineWidth = 1;
+    g.strokeRect(8, 8, 112, 48);
+    g.fillStyle = "#1a5c2c";
+    g.font = "bold 20px sans-serif";
+    g.fillText("100", 46, 28);
+    g.font = "bold 9px sans-serif";
+    g.fillText("100", 8, 16);
+    g.fillText("100", 100, 56);
+    g.fillStyle = "#2f7a3a";
+    g.beginPath();
+    g.ellipse(64, 40, 13, 15, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#d7efb4";
+    g.beginPath();
+    g.ellipse(64, 40, 8, 10, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#1f6a32";
+    g.font = "bold 8px sans-serif";
+    g.fillText("FEDERAL", 42, 56);
+    return finishTexture(c);
   }
 
   function paintRoof() {
@@ -5242,7 +5850,7 @@ function boot(THREE) {
     group.updateMatrixWorld(true);
     const meshes = [];
     group.traverse((obj) => {
-      if (obj.isMesh && !obj.isInstancedMesh && obj.parent === group) meshes.push(obj);
+      if (obj.isMesh && !obj.isSkinnedMesh && !obj.isInstancedMesh && obj.parent === group) meshes.push(obj);
     });
     const buckets = new Map();
     for (let m = 0; m < meshes.length; m++) {
@@ -6533,6 +7141,123 @@ function boot(THREE) {
     j.rotation.z = z || 0;
   }
 
+  function frameRipCamera() {
+    if (!story || !story.car) return;
+    const fx = Math.sin(story.carYaw);
+    const fz = Math.cos(story.carYaw);
+    const rx = Math.cos(story.carYaw);
+    const rz = -Math.sin(story.carYaw);
+    const liftCam = Math.max(0, Math.min(1, (cutT - 0.7) / 0.7));
+    const flingCam = Math.max(0, Math.min(1, (cutT - 1.55) / 0.75));
+    const gripLook = new THREE.Vector3(
+      story.car.position.x - fx * 1.05,
+      story.car.position.y + 1.62 + liftCam * 0.55,
+      story.car.position.z - fz * 1.05
+    );
+    if (hero && hero.userData.wristL && hero.userData.wristR) {
+      const lw = wristWorld(-1);
+      const rw = wristWorld(1);
+      gripLook.set((lw.x + rw.x) * 0.5, (lw.y + rw.y) * 0.5 + 0.04, (lw.z + rw.z) * 0.5);
+    }
+    if (story.roofMesh) {
+      const roofWorld = new THREE.Vector3();
+      story.roofMesh.getWorldPosition(roofWorld);
+      gripLook.lerp(roofWorld, 0.28 + flingCam * 0.34);
+    }
+    camera.position.set(
+      story.car.position.x - fx * (3.55 - liftCam * 0.25) + rx * (2.05 - liftCam * 0.12),
+      story.car.position.y + 2.42 + liftCam * 0.38 + flingCam * 0.22,
+      story.car.position.z - fz * (3.55 - liftCam * 0.25) + rz * (2.05 - liftCam * 0.12)
+    );
+    camera.lookAt(gripLook.x, gripLook.y + 0.04, gripLook.z);
+  }
+
+  function holdRipRoof() {
+    if (!story || !story.car || !story.roofMesh) return;
+    if (!(storyPhase === "rip" || cutKind === "rip")) return;
+    if (cutT > 2.55) return;
+    const grab = Math.min(1, cutT / 0.7);
+    const lift = Math.max(0, Math.min(1, (cutT - 0.7) / 0.7));
+    const fling = Math.max(0, Math.min(1, (cutT - 1.55) / 0.85));
+    const restY = 1.278;
+    const restZ = -0.23;
+    const half = 0.83;
+    const frontZ = restZ + half;
+    story.roofMesh.visible = cutT < 2.52;
+    if (story.roofLip) story.roofLip.visible = cutT < 2.52;
+    const peel = grab * 0.42;
+    const peelY = restY + half * Math.sin(peel) * 0.35;
+    const peelZ = frontZ - half * Math.cos(peel);
+    let holdX = 0;
+    let holdY = restY;
+    let holdZ = restZ - half;
+    if (hero && story.car) {
+      poseHero();
+      hero.updateMatrixWorld(true);
+      const lw = wristWorld(-1);
+      const rw = wristWorld(1);
+      const hold = story.car.worldToLocal(new THREE.Vector3(
+        (lw.x + rw.x) * 0.5,
+        (lw.y + rw.y) * 0.5 - 0.02,
+        (lw.z + rw.z) * 0.5
+      ));
+      holdX = hold.x;
+      holdY = hold.y;
+      holdZ = hold.z;
+      story.ripHold = { x: holdX, y: holdY, z: holdZ };
+    } else if (story.ripHold) {
+      holdX = story.ripHold.x;
+      holdY = story.ripHold.y;
+      holdZ = story.ripHold.z;
+    }
+    const held = grab > 0.12;
+    const follow = held ? (lift > 0 || fling > 0 ? 1 : Math.min(1, (grab - 0.12) / 0.32)) : 0;
+    const pitch = held
+      ? (0.16 + grab * 0.1) * (1 - lift) * (1 - fling) + (0.28 + lift * 0.12) * lift * (1 - fling) + (0.22 + fling * 0.32) * fling
+      : peel * 0.55;
+    const gripEdge = new THREE.Vector3(0, -0.02, -half);
+    if (fling <= 0) {
+      story.roofMesh.rotation.set(
+        peel * (1 - follow) + pitch * follow,
+        0.08 * follow,
+        0
+      );
+      gripEdge.applyEuler(story.roofMesh.rotation);
+      const heldX = holdX - gripEdge.x;
+      const heldY = Math.max(restY - 0.02, holdY - gripEdge.y + 0.07);
+      const heldZ = holdZ - gripEdge.z;
+      story.roofMesh.position.set(
+        heldX * follow,
+        peelY * (1 - follow) + heldY * follow,
+        peelZ * (1 - follow) + heldZ * follow
+      );
+      story.ripRoof = {
+        x: story.roofMesh.position.x,
+        y: story.roofMesh.position.y,
+        z: story.roofMesh.position.z,
+        pitch: story.roofMesh.rotation.x
+      };
+    } else {
+      const start = story.ripRoof || { x: holdX, y: holdY, z: holdZ, pitch: pitch };
+      const release = Math.min(1, Math.max(0, (fling - 0.38) / 0.28));
+      story.roofMesh.rotation.set(start.pitch + fling * 0.42, 0.08 - fling * 0.18, fling * 0.08);
+      if (release < 1) {
+        gripEdge.set(0, -0.02, -half);
+        gripEdge.applyEuler(story.roofMesh.rotation);
+        story.roofMesh.position.set(holdX - gripEdge.x, holdY - gripEdge.y + 0.07, holdZ - gripEdge.z);
+      } else {
+        story.roofMesh.position.set(
+          start.x + fling * 0.28,
+          start.y + fling * 1.05,
+          start.z - fling * 0.55
+        );
+      }
+    }
+    if (story.roofLip) {
+      story.roofLip.visible = story.roofMesh.visible;
+    }
+  }
+
   function poseHero() {
     if (!hero || !hero.userData.joints) return;
     hero.visible = thirdPerson || driving;
@@ -6546,8 +7271,37 @@ function boot(THREE) {
     const names = ["pelvis", "waist", "chest", "neck", "head", "shoulderL", "shoulderR", "upperL", "upperR", "elbowL", "elbowR", "forearmL", "forearmR", "wristL", "wristR", "handL", "handR", "hipL", "hipR", "thighL", "thighR", "kneeL", "kneeR", "shinL", "shinR", "ankleL", "ankleR"];
     for (let i = 0; i < names.length; i++) setJoint(names[i], 0, 0, 0);
 
-    if (storyPhase === "cutscene" || storyPhase === "done") {
-      if (choice === "bridge") {
+    if (storyPhase === "cutscene" || storyPhase === "done" || storyPhase === "rip" || storyPhase === "backseat") {
+      if (cutKind === "rip" || storyPhase === "rip") {
+        const grab = Math.min(1, cutT / 0.7);
+        const lift = Math.max(0, Math.min(1, (cutT - 0.7) / 0.7));
+        const fling = Math.max(0, Math.min(1, (cutT - 1.55) / 0.85));
+        const reach = grab * (1 - lift) * (1 - fling);
+        const armsUp = lift * (1 - fling);
+        const throwBack = fling;
+        setJoint("shoulderL", -1.72 * reach - armsUp * 2.42 - throwBack * 2.18, 0.28 * reach + 0.2 * armsUp, 0.92 * reach + 0.7 * armsUp + throwBack * 0.18);
+        setJoint("shoulderR", -1.72 * reach - armsUp * 2.42 - throwBack * 2.18, -0.28 * reach - 0.2 * armsUp, -0.92 * reach - 0.7 * armsUp - throwBack * 0.18);
+        setJoint("upperL", -0.16 * reach - 0.08 * armsUp, 0.08 * reach, 0.14 * reach + 0.1 * armsUp);
+        setJoint("upperR", -0.16 * reach - 0.08 * armsUp, -0.08 * reach, -0.14 * reach - 0.1 * armsUp);
+        setJoint("elbowL", -0.36 * reach - 0.14 * armsUp - 0.06 * throwBack, 0.04, 0.1);
+        setJoint("elbowR", -0.36 * reach - 0.14 * armsUp - 0.06 * throwBack, -0.04, -0.1);
+        setJoint("wristL", -0.08 * reach - 0.03 * armsUp, 0.04, 0.05);
+        setJoint("wristR", -0.08 * reach - 0.03 * armsUp, -0.04, -0.05);
+        setJoint("handL", 0.22 * reach + 0.14 * armsUp, 0.04, 0.05);
+        setJoint("handR", 0.22 * reach + 0.14 * armsUp, -0.04, -0.05);
+        setJoint("chest", 0.46 * reach - 0.12 * armsUp - throwBack * 0.12, 0, 0);
+        setJoint("head", 0.28 * reach - armsUp * 0.18, 0, 0);
+        setJoint("hipL", -0.48 * reach - 0.12 * armsUp, 0, 0.16);
+        setJoint("hipR", -0.44 * reach - 0.1 * armsUp, 0, -0.16);
+        setJoint("kneeL", 0.68 * reach + 0.2 * armsUp, 0, 0);
+        setJoint("kneeR", 0.64 * reach + 0.18 * armsUp, 0, 0);
+        hero.rotation.y = story.carYaw;
+        hero.rotation.x = 0.28 * reach - armsUp * 0.08 - throwBack * 0.08;
+        hero.position.y -= 0.1 * reach;
+      } else if (cutKind === "backseat" || storyPhase === "backseat") {
+        setJoint("chest", 0.08, 0.12, 0);
+        setJoint("head", 0.18, 0.22, 0);
+      } else if (choice === "bridge") {
         setJoint("shoulderL", -2.15, 0.22, 0.18);
         setJoint("shoulderR", -2.05, -0.18, -0.16);
         setJoint("elbowL", -0.08, 0, 0);
@@ -6558,15 +7312,17 @@ function boot(THREE) {
         setJoint("kneeL", 0.28, 0, 0);
         setJoint("kneeR", 0.18, 0, 0);
       } else {
-        setJoint("chest", 0.12, 0.28, 0);
-        setJoint("shoulderL", -1.05, 0.28, 0.22);
-        setJoint("shoulderR", -1.35, -0.10, -0.12);
-        setJoint("elbowL", -0.55, 0, 0);
-        setJoint("elbowR", -0.22, 0, 0);
-        setJoint("hipL", -0.18, 0, 0.08);
-        setJoint("hipR", -0.08, 0, -0.06);
-        setJoint("kneeL", 0.22, 0, 0);
-        setJoint("kneeR", 0.16, 0, 0);
+        const shot = Math.min(1, cutT / 0.7);
+        setJoint("chest", 0.1, 0.42, 0);
+        setJoint("shoulderL", -1.55 - shot * 0.35, 0.22, 0.18);
+        setJoint("shoulderR", -1.72 - shot * 0.28, -0.16, -0.14);
+        setJoint("elbowL", -0.18, 0, 0);
+        setJoint("elbowR", -0.12, 0, 0);
+        setJoint("hipL", -0.12, 0, 0.08);
+        setJoint("hipR", -0.06, 0, -0.06);
+        setJoint("kneeL", 0.18, 0, 0);
+        setJoint("kneeR", 0.14, 0, 0);
+        hero.rotation.y = Math.atan2(-(story.car.position.x - pos.x), -(story.car.position.z - pos.z)) + Math.PI;
       }
     } else if (flipping) {
       const u = Math.min(1, flipT / FLIP_DUR);
@@ -6658,6 +7414,57 @@ function boot(THREE) {
       setJoint("kneeR", 0.55, 0, 0);
       hero.rotation.x = 0.28;
       hero.rotation.z = side * 0.12;
+    } else if (storyPhase === "roof" || storyPhase === "driver") {
+      const crouch = storyPhase === "roof" ? 0.58 : 0.35;
+      setJoint("chest", 0.42 * crouch, 0, 0);
+      setJoint("hipL", -1.18 * crouch, 0, 0.1);
+      setJoint("hipR", -1.10 * crouch, 0, -0.1);
+      setJoint("kneeL", 1.62 * crouch, 0, 0);
+      setJoint("kneeR", 1.54 * crouch, 0, 0);
+      hero.rotation.y = story.carYaw;
+      if (punchT > 0 && storyPhase === "roof") {
+        const u = 1 - punchT / 0.72;
+        const swing = Math.sin(Math.min(1, u * 1.05 + 0.18) * Math.PI);
+        setJoint("shoulderR", -1.05 - 0.7 * swing, -0.08, -0.22);
+        setJoint("elbowR", -0.28 - 0.22 * swing, 0, 0);
+        setJoint("shoulderL", -0.82, 0.18, 0.26);
+        setJoint("elbowL", -0.62, 0, 0);
+        setJoint("chest", 0.78 + 0.14 * swing, -0.1 * swing, 0.04);
+        setJoint("head", 0.36, 0, 0);
+        setJoint("hipL", -1.28, 0, 0.1);
+        setJoint("hipR", -1.18, 0, -0.1);
+        setJoint("kneeL", 1.72, 0, 0);
+        setJoint("kneeR", 1.62, 0, 0);
+        hero.rotation.x = 0.46 + 0.12 * swing;
+      } else if (storyPhase === "driver") {
+        setJoint("shoulderR", -1.72, -0.1, -0.16);
+        setJoint("elbowR", -0.1, 0, 0);
+        setJoint("shoulderL", -0.38, 0.14, 0.24);
+        setJoint("elbowL", -0.42, 0, 0);
+        setJoint("chest", 0.22, -0.18, 0);
+        setJoint("head", 0.12, -0.08, 0);
+        hero.rotation.x = 0.08;
+      } else {
+        setJoint("shoulderL", -0.72, 0.2, 0.36);
+        setJoint("shoulderR", -0.72, -0.2, -0.36);
+        setJoint("elbowL", -0.82, 0, 0);
+        setJoint("elbowR", -0.82, 0, 0);
+        setJoint("head", 0.16, 0, 0);
+        hero.rotation.x = 0.16;
+      }
+      if (storyPhase === "roof" && story && story.car) {
+        hero.updateMatrixWorld(true);
+        const plantL = hero.userData.joints.footL || hero.userData.joints.ankleL;
+        const plantR = hero.userData.joints.footR || hero.userData.joints.ankleR;
+        if (plantL && plantR) {
+          const left = plantL.getWorldPosition(new THREE.Vector3());
+          const right = plantR.getWorldPosition(new THREE.Vector3());
+          const roof = story.car.localToWorld(new THREE.Vector3(0.0, 1.392, -0.23));
+          hero.position.x += roof.x - (left.x + right.x) * 0.5;
+          hero.position.z += roof.z - (left.z + right.z) * 0.5;
+          hero.position.y += roof.y - Math.min(left.y, right.y) + 0.004;
+        }
+      }
     } else if (punchT > 0) {
       const u = 1 - punchT / 0.38;
       setJoint("shoulderR", -1.5 * Math.sin(u * Math.PI), -0.2, -0.2);
@@ -6728,121 +7535,1001 @@ function boot(THREE) {
     const paint = new THREE.MeshStandardMaterial({ color: 0xb41422, roughness: 0.28, metalness: 0.42, emissive: 0x2a060c, emissiveIntensity: 0.08 });
     const darkPaint = new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.42, metalness: 0.28 });
     const chrome = new THREE.MeshStandardMaterial({ color: 0xc5ccd2, roughness: 0.22, metalness: 0.78 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.46, 4.18), paint);
-    body.position.y = 0.52;
-    const rocker = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.12, 3.95), darkPaint);
-    rocker.position.y = 0.28;
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.42, 1.72), paint);
-    cabin.position.set(0, 0.96, -0.22);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.06, 1.48), paint);
-    roof.position.set(0, 1.18, -0.26);
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.08, 1.72), paint);
-    hood.position.set(0, 0.78, 1.22);
-    hood.rotation.x = -0.10;
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.12, 0.42), paint);
-    nose.position.set(0, 0.5, 2.02);
-    nose.rotation.x = -0.12;
-    const trunk = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.1, 0.92), paint);
-    trunk.position.set(0, 0.8, -1.52);
-    const hatch = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.06, 0.55), paint);
-    hatch.position.set(0, 0.98, -1.28);
-    hatch.rotation.x = 0.42;
-    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.045, 0.22), paint);
-    spoiler.position.set(0, 1.12, -1.92);
-    const spoilerL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.08), paint);
-    spoilerL.position.set(-0.58, 1.04, -1.88);
-    const spoilerR = spoilerL.clone();
-    spoilerR.position.x = 0.58;
-    const exhaustL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.18, 10), chrome);
-    exhaustL.rotation.x = Math.PI / 2;
-    exhaustL.position.set(-0.34, 0.28, -2.12);
-    const exhaustR = exhaustL.clone();
-    exhaustR.position.x = 0.34;
-    const fenderL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.28, 1.12), paint);
-    fenderL.position.set(-0.9, 0.54, 1.22);
-    const fenderR = fenderL.clone();
-    fenderR.position.x = 0.9;
-    const fenderRL = fenderL.clone();
-    fenderRL.position.z = -1.22;
-    const fenderRR = fenderR.clone();
-    fenderRR.position.z = -1.22;
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0e1c24, roughness: 0.05, metalness: 0.72, transparent: true, opacity: 0.55 });
-    const rearGlassMat = new THREE.MeshStandardMaterial({ color: 0x1a3038, roughness: 0.06, metalness: 0.5, transparent: true, opacity: 0.28 });
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.34, 0.05), glassMat);
-    glass.position.set(0, 0.98, 0.52);
-    glass.rotation.x = -0.52;
-    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.32, 0.04), rearGlassMat);
-    rearGlass.position.set(0, 1.04, -1.04);
-    rearGlass.rotation.x = 0.34;
-    const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.32, 1.38), glassMat);
-    sideL.position.set(-0.76, 1.04, -0.2);
-    const sideR = sideL.clone();
-    sideR.position.x = 0.76;
-    const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.14, 0.14), darkPaint);
-    bumper.position.set(0, 0.3, 2.12);
-    const rearBumper = bumper.clone();
-    rearBumper.position.z = -2.12;
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.14, 0.06), darkPaint);
-    grille.position.set(0, 0.52, 2.1);
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.15, 0.03), new THREE.MeshStandardMaterial({ color: 0xf2e6a8, roughness: 0.45 }));
-    plate.position.set(0, 0.44, -2.16);
-    const headL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.06), new THREE.MeshBasicMaterial({ color: 0xfff6d2 }));
-    headL.position.set(-0.54, 0.56, 2.1);
-    const headR = headL.clone();
-    headR.position.x = 0.54;
-    const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.1, 0.06), new THREE.MeshBasicMaterial({ color: 0xff2a2a }));
-    tailL.position.set(-0.56, 0.58, -2.1);
-    const tailR = tailL.clone();
-    tailR.position.x = 0.56;
-    const mirrorL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.1), paint);
-    mirrorL.position.set(-0.92, 0.94, 0.5);
+    function crownedRoof(w, h, d, rise) {
+      const geo = new THREE.BoxGeometry(w, h, d, 28, 4, 24);
+      const pos = geo.attributes.position;
+      const hw = w * 0.5;
+      const hd = d * 0.5;
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        const y = pos.getY(i);
+        let z = pos.getZ(i);
+        const nx = Math.min(1, Math.abs(x) / hw);
+        const nz = Math.min(1, Math.abs(z) / hd);
+        const crown = rise * (1 - nx * nx * 0.92) * (1 - nz * nz * 0.18);
+        const edgeDrop = rise * 0.38 * Math.pow(nx, 2.4) + rise * 0.16 * Math.pow(nz, 2.2);
+        pos.setY(i, y + (y >= 0 ? crown - edgeDrop : crown * 0.12 - edgeDrop * 0.2));
+        if (nx > 0.78) x *= 1 - (nx - 0.78) * 0.55;
+        if (nz > 0.82) z *= 1 - (nz - 0.82) * 0.42;
+        pos.setX(i, x);
+        pos.setZ(i, z);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+    function curvedGlass(w, h, bend) {
+      const geo = new THREE.PlaneGeometry(w, h, 14, 8);
+      const pos = geo.attributes.position;
+      const hw = w * 0.5;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        pos.setZ(i, -bend * (x / hw) * (x / hw));
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+    function roundBox(w, h, d, radius, segs) {
+      const geo = new THREE.BoxGeometry(w, h, d, segs || 5, Math.max(2, (segs || 5) - 2), segs || 6);
+      const pos = geo.attributes.position;
+      const hw = w * 0.5;
+      const hh = h * 0.5;
+      const hd = d * 0.5;
+      const r = Math.min(radius, hw * 0.92, hh * 0.92, hd * 0.92);
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        let y = pos.getY(i);
+        let z = pos.getZ(i);
+        const cx = Math.max(0, Math.abs(x) - (hw - r));
+        const cy = Math.max(0, Math.abs(y) - (hh - r));
+        const cz = Math.max(0, Math.abs(z) - (hd - r));
+        const len = Math.hypot(cx, cy, cz);
+        if (len > 0.0001) {
+          const s = r / len;
+          x = Math.sign(x || 1) * ((hw - r) + cx * s);
+          y = Math.sign(y || 1) * ((hh - r) + cy * s);
+          z = Math.sign(z || 1) * ((hd - r) + cz * s);
+        }
+        pos.setXYZ(i, x, y, z);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+    function keepLook(mesh) {
+      mesh.userData.keepMaterial = true;
+      return mesh;
+    }
+    function loftMuscleCar() {
+      const sections = [
+        { z: 2.42, hw: 0.88, yb: 0.20, belt: 0.64, top: 0.70, tw: 0.82, n: 4.0 },
+        { z: 2.28, hw: 0.91, yb: 0.17, belt: 0.70, top: 0.76, tw: 0.85, n: 3.7 },
+        { z: 2.08, hw: 0.94, yb: 0.16, belt: 0.75, top: 0.80, tw: 0.87, n: 3.4 },
+        { z: 1.82, hw: 0.96, yb: 0.16, belt: 0.78, top: 0.83, tw: 0.88, n: 3.2 },
+        { z: 1.54, hw: 0.97, yb: 0.16, belt: 0.80, top: 0.84, tw: 0.90, n: 3.1 },
+        { z: 1.38, hw: 0.99, yb: 0.16, belt: 0.80, top: 0.84, tw: 0.90, n: 3.1 },
+        { z: 1.28, hw: 1.00, yb: 0.16, belt: 0.80, top: 0.84, tw: 0.90, n: 3.1 },
+        { z: 1.18, hw: 0.99, yb: 0.16, belt: 0.81, top: 0.85, tw: 0.89, n: 3.1 },
+        { z: 0.98, hw: 0.96, yb: 0.16, belt: 0.84, top: 0.88, tw: 0.88, n: 3.2 },
+        { z: 0.70, hw: 0.94, yb: 0.16, belt: 0.88, top: 0.92, tw: 0.86, n: 3.2 },
+        { z: 0.42, hw: 0.93, yb: 0.16, belt: 0.90, top: 0.94, tw: 0.84, n: 3.2 },
+        { z: 0.16, hw: 0.92, yb: 0.16, belt: 0.91, top: 0.94, tw: 0.82, n: 3.2 },
+        { z: -0.18, hw: 0.92, yb: 0.16, belt: 0.91, top: 0.94, tw: 0.82, n: 3.2 },
+        { z: -0.52, hw: 0.93, yb: 0.16, belt: 0.90, top: 0.93, tw: 0.83, n: 3.2 },
+        { z: -0.82, hw: 0.94, yb: 0.16, belt: 0.89, top: 0.92, tw: 0.84, n: 3.2 },
+        { z: -1.02, hw: 0.96, yb: 0.16, belt: 0.86, top: 0.90, tw: 0.86, n: 3.2 },
+        { z: -1.18, hw: 0.98, yb: 0.16, belt: 0.83, top: 0.86, tw: 0.88, n: 3.2 },
+        { z: -1.28, hw: 1.00, yb: 0.16, belt: 0.81, top: 0.84, tw: 0.90, n: 3.2 },
+        { z: -1.38, hw: 0.99, yb: 0.16, belt: 0.80, top: 0.84, tw: 0.89, n: 3.2 },
+        { z: -1.58, hw: 0.96, yb: 0.16, belt: 0.79, top: 0.83, tw: 0.87, n: 3.3 },
+        { z: -1.86, hw: 0.94, yb: 0.16, belt: 0.77, top: 0.81, tw: 0.85, n: 3.4 },
+        { z: -2.10, hw: 0.91, yb: 0.17, belt: 0.74, top: 0.78, tw: 0.82, n: 3.6 },
+        { z: -2.28, hw: 0.88, yb: 0.18, belt: 0.70, top: 0.74, tw: 0.80, n: 3.8 },
+        { z: -2.42, hw: 0.85, yb: 0.20, belt: 0.66, top: 0.71, tw: 0.78, n: 4.0 }
+      ];
+      const profile = 80;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+      function ringAngle(i) {
+        return (i / profile) * Math.PI * 2 - Math.PI * 0.5;
+      }
+      function inCabin(z) {
+        return z <= 0.40 && z >= -0.98;
+      }
+      function isCabinTop(sec, i) {
+        const p = ringPoint(sec, i);
+        return p[1] >= sec.top - 0.038 && Math.abs(p[0]) < 0.74;
+      }
+      function applyArch(x, y, z, hw) {
+        const side = Math.min(1, Math.abs(x) / Math.max(0.22, hw));
+        if (side < 0.56 || y > 0.78) return [x, y];
+        const wells = [1.28, -1.28];
+        let ny = y;
+        for (let w = 0; w < wells.length; w++) {
+          const dz = z - wells[w];
+          const radius = 0.42;
+          if (Math.abs(dz) >= radius) continue;
+          const archY = 0.30 + Math.sqrt(Math.max(0, radius * radius - dz * dz));
+          if (ny < archY) {
+            const t = Math.pow((side - 0.56) / 0.44, 0.85);
+            ny += (archY - ny) * t;
+          }
+        }
+        return [x, ny];
+      }
+      function ringPoint(sec, i) {
+        const a = ringAngle(i);
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const n = sec.n || 3.6;
+        const hw = sec.hw;
+        const yb = sec.yb;
+        const top = sec.top;
+        const mid = (yb + top) * 0.5;
+        const hh = Math.max(0.08, (top - yb) * 0.5);
+        const sx = Math.sign(ca || 1) * Math.pow(Math.abs(ca), 2 / n);
+        const sy = Math.sign(sa || 1) * Math.pow(Math.abs(sa), 2 / n);
+        let x = sx * hw;
+        let y = mid + sy * hh;
+        if (sa > 0.08) {
+          const crown = (sa - 0.08) / 0.92;
+          x *= 1 - crown * (1 - sec.tw / Math.max(0.2, sec.hw)) * 0.42;
+          y += crown * 0.012 * (1 - Math.min(1, Math.abs(x) / Math.max(0.2, sec.tw)));
+        }
+        const arched = applyArch(x, y, sec.z, hw);
+        return [arched[0], arched[1], sec.z];
+      }
+      for (let s = 0; s < sections.length; s++) {
+        for (let i = 0; i <= profile; i++) {
+          const p = ringPoint(sections[s], i % profile);
+          positions.push(p[0], p[1], p[2]);
+          uvs.push(i / profile, s / (sections.length - 1));
+        }
+      }
+      for (let s = 0; s < sections.length - 1; s++) {
+        const cabinBand = inCabin(sections[s].z) && inCabin(sections[s + 1].z);
+        for (let i = 0; i < profile; i++) {
+          if (cabinBand && isCabinTop(sections[s], i) && isCabinTop(sections[s], i + 1) && isCabinTop(sections[s + 1], i) && isCabinTop(sections[s + 1], i + 1)) continue;
+          const a = s * (profile + 1) + i;
+          const b = a + profile + 1;
+          indices.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
+      const nose = positions.length / 3;
+      positions.push(0, 0.46, sections[0].z);
+      uvs.push(0.5, 0);
+      for (let i = 0; i < profile; i++) indices.push(nose, i, i + 1);
+      const tailStart = (sections.length - 1) * (profile + 1);
+      const tail = positions.length / 3;
+      positions.push(0, 0.46, sections[sections.length - 1].z);
+      uvs.push(0.5, 1);
+      for (let i = 0; i < profile; i++) indices.push(tail, tailStart + i + 1, tailStart + i);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+    const body = keepLook(new THREE.Mesh(loftMuscleCar(), paint));
+    const rocker = keepLook(new THREE.Mesh(roundBox(1.46, 0.045, 2.86, 0.020, 8), darkPaint));
+    rocker.position.y = 0.22;
+    const cabinLipF = keepLook(new THREE.Mesh(roundBox(1.40, 0.028, 0.046, 0.012, 8), paint));
+    cabinLipF.position.set(0, 0.928, 0.40);
+    const cabinLipB = keepLook(new THREE.Mesh(roundBox(1.40, 0.028, 0.046, 0.012, 8), paint));
+    cabinLipB.position.set(0, 0.922, -0.98);
+    const cabinLipL = keepLook(new THREE.Mesh(roundBox(0.046, 0.028, 1.40, 0.012, 8), paint));
+    cabinLipL.position.set(-0.70, 0.925, -0.29);
+    const cabinLipR = cabinLipL.clone();
+    cabinLipR.position.x = 0.70;
+    function matchBodyPaint(mesh) {
+      const geo = mesh.geometry;
+      const count = geo.attributes.position.count;
+      const colors = new Float32Array(count * 3);
+      const c = paint.color;
+      for (let i = 0; i < count; i++) {
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      mesh.material = storySolidMat.clone();
+      mesh.material.emissive = new THREE.Color(0x2a060c);
+      mesh.material.emissiveIntensity = 0.08;
+      mesh.userData.keepMaterial = true;
+      mesh.userData.baseMat = mesh.material;
+    }
+    const cabin = new THREE.Group();
+    const beltL = new THREE.Mesh(roundBox(0.042, 0.055, 1.62, 0.018, 10), paint);
+    beltL.position.set(-0.74, 0.948, -0.22);
+    const beltR = beltL.clone();
+    beltR.position.x = 0.74;
+    const pillarFL = new THREE.Mesh(roundBox(0.046, 0.40, 0.046, 0.018, 10), paint);
+    pillarFL.position.set(-0.66, 1.10, 0.48);
+    pillarFL.rotation.x = -0.58;
+    const pillarFR = pillarFL.clone();
+    pillarFR.position.x = 0.66;
+    const pillarBL = new THREE.Mesh(roundBox(0.046, 0.38, 0.046, 0.018, 10), paint);
+    pillarBL.position.set(-0.66, 1.09, -0.94);
+    pillarBL.rotation.x = 0.34;
+    const pillarBR = pillarBL.clone();
+    pillarBR.position.x = 0.66;
+    const headerF = new THREE.Mesh(roundBox(1.34, 0.034, 0.058, 0.014, 10), paint);
+    headerF.position.set(0, 1.268, 0.46);
+    const headerB = new THREE.Mesh(roundBox(1.34, 0.034, 0.058, 0.014, 10), paint);
+    headerB.position.set(0, 1.268, -0.94);
+    const cabinRailL = new THREE.Mesh(roundBox(0.036, 0.028, 1.40, 0.012, 10), paint);
+    cabinRailL.position.set(-0.68, 1.268, -0.24);
+    const cabinRailR = cabinRailL.clone();
+    cabinRailR.position.x = 0.68;
+    const mirrorL = keepLook(new THREE.Mesh(roundBox(0.10, 0.05, 0.07, 0.016, 4), paint));
+    mirrorL.position.set(-0.86, 0.98, 0.40);
     const mirrorR = mirrorL.clone();
-    mirrorR.position.x = 0.92;
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x121212, roughness: 0.78 });
-    const rimMat = new THREE.MeshStandardMaterial({ color: 0xb0b8c0, roughness: 0.24, metalness: 0.74 });
+    mirrorR.position.x = 0.86;
+    cabin.add(beltL, beltR, pillarFL, pillarFR, pillarBL, pillarBR, headerF, headerB, cabinRailL, cabinRailR, mirrorL, mirrorR);
+    const roof = new THREE.Mesh(crownedRoof(1.40, 0.036, 1.44, 0.11), paint);
+    roof.position.set(0, 1.278, -0.23);
+    const hoodScoop = keepLook(new THREE.Mesh(roundBox(0.18, 0.014, 0.70, 0.012, 12), paint));
+    hoodScoop.position.set(0, 0.848, 1.18);
+    const cowl = keepLook(new THREE.Mesh(roundBox(1.36, 0.032, 0.14, 0.014, 8), paint));
+    cowl.position.set(0, 0.918, 0.46);
+    const exhaustL = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.044, 0.12, 14), chrome));
+    exhaustL.rotation.x = Math.PI / 2;
+    exhaustL.position.set(-0.28, 0.26, -2.38);
+    const exhaustR = exhaustL.clone();
+    exhaustR.position.x = 0.28;
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x8eb4c4, roughness: 0.08, metalness: 0.18, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
+    const rearGlassMat = new THREE.MeshStandardMaterial({ color: 0x7aa0b0, roughness: 0.08, metalness: 0.16, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
+    const glassGroup = new THREE.Group();
+    const glass = keepLook(new THREE.Mesh(curvedGlass(1.22, 0.46, 0.12), glassMat));
+    glass.position.set(0, 1.10, 0.46);
+    glass.rotation.x = -0.58;
+    const rearGlass = keepLook(new THREE.Mesh(curvedGlass(1.16, 0.36, 0.08), rearGlassMat));
+    rearGlass.position.set(0, 1.10, -0.94);
+    rearGlass.rotation.x = 0.40;
+    rearGlass.rotation.y = Math.PI;
+    const sideL = keepLook(new THREE.Mesh(curvedGlass(1.12, 0.32, 0.055), glassMat));
+    sideL.position.set(-0.72, 1.10, -0.24);
+    sideL.rotation.y = -Math.PI / 2;
+    const sideR = keepLook(new THREE.Mesh(curvedGlass(1.12, 0.32, 0.055), glassMat));
+    sideR.position.set(0.72, 1.10, -0.24);
+    sideR.rotation.y = Math.PI / 2;
+    glassGroup.add(glass, rearGlass, sideL, sideR);
+    const nosePanel = keepLook(new THREE.Mesh(roundBox(1.52, 0.30, 0.07, 0.03, 12), paint));
+    nosePanel.position.set(0, 0.43, 2.44);
+    const bumper = keepLook(new THREE.Mesh(roundBox(1.58, 0.08, 0.08, 0.028, 12), paint));
+    bumper.position.set(0, 0.28, 2.46);
+    const bumperChrome = keepLook(new THREE.Mesh(roundBox(1.28, 0.012, 0.014, 0.005, 8), chrome));
+    bumperChrome.position.set(0, 0.28, 2.492);
+    const rearBumper = keepLook(new THREE.Mesh(roundBox(1.52, 0.08, 0.08, 0.026, 12), paint));
+    rearBumper.position.set(0, 0.28, -2.46);
+    const rearChrome = keepLook(new THREE.Mesh(roundBox(1.22, 0.014, 0.014, 0.005, 5), chrome));
+    rearChrome.position.set(0, 0.28, -2.492);
+    const grille = keepLook(new THREE.Mesh(roundBox(0.58, 0.14, 0.03, 0.012, 6), darkPaint));
+    grille.position.set(0, 0.45, 2.468);
+    const grilleSlatMat = new THREE.MeshStandardMaterial({ color: 0x2a2e32, roughness: 0.38, metalness: 0.55 });
+    const slats = [];
+    for (let s = 0; s < 7; s++) {
+      const slat = keepLook(new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.12, 0.010), grilleSlatMat));
+      slat.position.set(-0.22 + s * 0.074, 0.45, 2.482);
+      slats.push(slat);
+    }
+    const grilleBar = keepLook(new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.012, 0.010), chrome));
+    grilleBar.position.set(0, 0.45, 2.488);
+    slats.push(grilleBar);
+    const plate = keepLook(new THREE.Mesh(roundBox(0.28, 0.08, 0.012, 0.008, 4), new THREE.MeshStandardMaterial({ color: 0xe8dca0, roughness: 0.48 })));
+    plate.position.set(0, 0.38, -2.46);
+    const lampHousing = new THREE.MeshStandardMaterial({ color: 0x1c2024, roughness: 0.34, metalness: 0.55 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xfff6dc, emissive: 0xffe7b4, emissiveIntensity: 0.72, roughness: 0.10, metalness: 0.08 });
+    const tailMat = new THREE.MeshStandardMaterial({ color: 0xd41820, emissive: 0xff2a22, emissiveIntensity: 0.70, roughness: 0.14, metalness: 0.08 });
+    function lamp(mat, x, y, z, w, h) {
+      const sign = z > 0 ? 1 : -1;
+      const housing = keepLook(new THREE.Mesh(roundBox(w * 1.12, h * 1.16, 0.042, 0.016, 10), lampHousing));
+      housing.position.set(x, y, z - sign * 0.018);
+      const bezel = keepLook(new THREE.Mesh(roundBox(w * 1.04, h * 1.06, 0.014, 0.012, 10), chrome));
+      bezel.position.set(x, y, z + sign * 0.002);
+      const lens = keepLook(new THREE.Mesh(roundBox(w * 0.90, h * 0.82, 0.016, 0.010, 10), mat));
+      lens.position.set(x, y, z + sign * 0.010);
+      return [housing, bezel, lens];
+    }
+    const heads = lamp(headMat, -0.50, 0.48, 2.47, 0.26, 0.10).concat(lamp(headMat, 0.50, 0.48, 2.47, 0.26, 0.10));
+    const tails = lamp(tailMat, -0.48, 0.50, -2.45, 0.28, 0.09).concat(lamp(tailMat, 0.48, 0.50, -2.45, 0.28, 0.09));
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.88, metalness: 0.04 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0x2c3136, roughness: 0.34, metalness: 0.72 });
+    const wellMat = new THREE.MeshStandardMaterial({ color: 0x0a0c0e, roughness: 0.94 });
+    const spokeMat = new THREE.MeshStandardMaterial({ color: 0xb7c0c8, roughness: 0.26, metalness: 0.8 });
     const wheels = [];
-    [[-0.92, 1.28], [0.92, 1.28], [-0.92, -1.28], [0.92, -1.28]].forEach((p) => {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.26, 22), wheelMat);
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(p[0], 0.36, p[1]);
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.28, 16), rimMat);
-      rim.rotation.z = Math.PI / 2;
-      rim.position.set(p[0], 0.36, p[1]);
-      wheels.push(wheel, rim);
+    [[-0.78, 1.28], [0.78, 1.28], [-0.78, -1.28], [0.78, -1.28]].forEach((p) => {
+      const well = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 28, 1, true), wellMat));
+      well.rotation.z = Math.PI / 2;
+      well.position.set(p[0] * 0.72, 0.34, p[1]);
+      const liner = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.332, 0.332, 0.06, 24, 1, true), wellMat));
+      liner.rotation.z = Math.PI / 2;
+      liner.position.set(p[0] > 0 ? 0.90 : -0.90, 0.34, p[1]);
+      const tire = keepLook(new THREE.Mesh(new THREE.TorusGeometry(0.236, 0.078, 14, 32), wheelMat));
+      tire.rotation.y = Math.PI / 2;
+      tire.position.set(p[0], 0.32, p[1]);
+      const barrel = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.188, 0.188, 0.15, 22), rimMat));
+      barrel.rotation.z = Math.PI / 2;
+      barrel.position.set(p[0], 0.32, p[1]);
+      const face = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.158, 0.158, 0.026, 22), rimMat));
+      face.rotation.z = Math.PI / 2;
+      face.position.set(p[0] > 0 ? p[0] + 0.078 : p[0] - 0.078, 0.32, p[1]);
+      const lipRing = keepLook(new THREE.Mesh(new THREE.TorusGeometry(0.176, 0.011, 8, 22), chrome));
+      lipRing.rotation.y = Math.PI / 2;
+      lipRing.position.set(p[0] > 0 ? p[0] + 0.090 : p[0] - 0.090, 0.32, p[1]);
+      const hub = keepLook(new THREE.Mesh(new THREE.CylinderGeometry(0.040, 0.040, 0.046, 14), chrome));
+      hub.rotation.z = Math.PI / 2;
+      hub.position.set(p[0] > 0 ? p[0] + 0.092 : p[0] - 0.092, 0.32, p[1]);
+      wheels.push(well, liner, tire, barrel, face, lipRing, hub);
+      for (let sp = 0; sp < 5; sp++) {
+        const spoke = keepLook(new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.132, 0.024), spokeMat));
+        spoke.position.set(p[0] > 0 ? p[0] + 0.094 : p[0] - 0.094, 0.32, p[1]);
+        spoke.rotation.x = (sp / 5) * Math.PI * 2;
+        wheels.push(spoke);
+      }
     });
-    car.add(body, rocker, cabin, roof, hood, nose, trunk, hatch, spoiler, spoilerL, spoilerR, exhaustL, exhaustR, fenderL, fenderR, fenderRL, fenderRR, glass, rearGlass, sideL, sideR, bumper, rearBumper, grille, plate, headL, headR, tailL, tailR, mirrorL, mirrorR, ...wheels);
+    car.add(body, rocker, cabinLipF, cabinLipB, cabinLipL, cabinLipR, hoodScoop, cowl, nosePanel, exhaustL, exhaustR, bumper, bumperChrome, rearBumper, rearChrome, grille, plate, ...slats, ...heads, ...tails, ...wheels);
     bakeMeshColors(car);
     mergeGroupMeshes(car);
-    car.scale.setScalar(1.12);
+    car.add(glassGroup);
+    car.scale.setScalar(1.28);
     car.visible = false;
     group.add(car);
-    const robber = new THREE.Group();
-    const cloth = new THREE.MeshStandardMaterial({ color: 0x2a241c, roughness: 0.74 });
-    const skin = new THREE.MeshStandardMaterial({ color: 0xc4a07a, roughness: 0.58 });
-    const robberBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.32, 5, 10), cloth);
-    robberBody.position.y = 0.4;
-    const robberHead = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), skin);
-    robberHead.position.y = 0.76;
-    const robberMask = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.07), new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.5 }));
-    robberMask.position.set(0, 0.78, 0.1);
-    const robberArmL = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.26, 4, 8), cloth);
-    robberArmL.position.set(-0.2, 0.42, 0.04);
-    robberArmL.rotation.z = 0.42;
-    robberArmL.rotation.x = -0.55;
-    const robberArmR = robberArmL.clone();
-    robberArmR.position.x = 0.2;
-    robberArmR.rotation.z = -0.42;
-    const robberLegL = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.26, 4, 8), new THREE.MeshStandardMaterial({ color: 0x1c2430, roughness: 0.7 }));
-    robberLegL.position.set(-0.08, 0.1, 0.08);
-    robberLegL.rotation.x = 1.15;
-    const robberLegR = robberLegL.clone();
-    robberLegR.position.x = 0.08;
-    robber.add(robberBody, robberHead, robberMask, robberArmL, robberArmR, robberLegL, robberLegR);
-    robber.scale.setScalar(0.88);
-    robber.position.set(0.18, 0.46, -0.28);
-    robber.rotation.y = Math.PI;
+    const cabinGroup = cabin;
+    cabin.traverse((obj) => {
+      if (obj.isMesh) matchBodyPaint(obj);
+    });
+    cabinGroup.visible = true;
+    car.add(cabinGroup);
+    const interior = new THREE.Group();
+    const seatMat = new THREE.MeshStandardMaterial({ color: 0x1c1816, roughness: 0.78, metalness: 0.04 });
+    const dashMat = new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.55, metalness: 0.12 });
+    const tubMat = new THREE.MeshStandardMaterial({ color: 0x241e1a, roughness: 0.88, metalness: 0.03 });
+    const floor = new THREE.Mesh(roundBox(1.32, 0.05, 1.58, 0.02, 4), tubMat);
+    floor.position.set(0, 0.30, -0.26);
+    const tubL = new THREE.Mesh(roundBox(0.04, 0.46, 1.52, 0.012, 4), tubMat);
+    tubL.position.set(-0.66, 0.52, -0.26);
+    const tubR = tubL.clone();
+    tubR.position.x = 0.66;
+    const tubF = new THREE.Mesh(roundBox(1.30, 0.44, 0.04, 0.012, 4), tubMat);
+    tubF.position.set(0, 0.52, 0.48);
+    const tubB = new THREE.Mesh(roundBox(1.30, 0.44, 0.04, 0.012, 4), tubMat);
+    tubB.position.set(0, 0.52, -1.00);
+    const dash = new THREE.Mesh(roundBox(1.18, 0.12, 0.20, 0.03, 5), dashMat);
+    dash.position.set(0, 0.90, 0.42);
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.016, 8, 18), dashMat);
+    wheel.position.set(-0.32, 0.96, 0.38);
+    wheel.rotation.x = 1.15;
+    const seatFL = new THREE.Mesh(roundBox(0.40, 0.12, 0.44, 0.08, 10), seatMat);
+    seatFL.position.set(-0.32, 0.74, 0.16);
+    const seatFR = seatFL.clone();
+    seatFR.position.x = 0.32;
+    const seatBackL = new THREE.Mesh(roundBox(0.38, 0.30, 0.09, 0.06, 10), seatMat);
+    seatBackL.position.set(-0.32, 0.90, -0.06);
+    seatBackL.rotation.x = -0.10;
+    const seatBackR = seatBackL.clone();
+    seatBackR.position.x = 0.32;
+    const bench = new THREE.Mesh(roundBox(1.22, 0.12, 0.48, 0.08, 10), seatMat);
+    bench.position.set(0, 0.74, -0.72);
+    const benchBack = new THREE.Mesh(roundBox(1.22, 0.28, 0.09, 0.06, 10), seatMat);
+    benchBack.position.set(0, 0.90, -0.98);
+    benchBack.rotation.x = 0.08;
+    interior.add(floor, tubL, tubR, tubF, tubB, dash, wheel, seatFL, seatFR, seatBackL, seatBackR, bench, benchBack);
+    interior.visible = true;
+    car.add(interior);
+    const roofGroup = new THREE.Group();
+    matchBodyPaint(roof);
+    const roofLip = new THREE.Mesh(roundBox(1.44, 0.024, 0.040, 0.010, 8), paint);
+    roofLip.position.set(0, -0.026, -0.70);
+    matchBodyPaint(roofLip);
+    const roofRailL = new THREE.Mesh(roundBox(0.030, 0.028, 1.42, 0.010, 8), paint);
+    roofRailL.position.set(-0.73, -0.016, 0);
+    matchBodyPaint(roofRailL);
+    const roofRailR = roofRailL.clone();
+    roofRailR.position.x = 0.76;
+    matchBodyPaint(roofRailR);
+    const roofUnder = new THREE.Mesh(crownedRoof(1.34, 0.010, 1.34, 0.078), paint);
+    matchBodyPaint(roofUnder);
+    roofUnder.position.set(0, -0.018, 0);
+    const headliner = new THREE.Mesh(
+      crownedRoof(1.28, 0.008, 1.28, 0.070),
+      new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.92, metalness: 0.02 })
+    );
+    headliner.userData.keepMaterial = true;
+    headliner.position.set(0, -0.042, 0);
+    roof.add(roofUnder, roofLip, roofRailL, roofRailR, headliner);
+    roofGroup.add(roof);
+    const roofGlow = new THREE.Group();
+    const roofRimMat = new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.0, depthWrite: false });
+    const rimF = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.010, 0.010), roofRimMat);
+    rimF.position.set(0, 1.336, 0.48);
+    const rimB = rimF.clone();
+    rimB.position.z = -0.94;
+    const rimL = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.010, 1.42), roofRimMat);
+    rimL.position.set(-0.74, 1.336, -0.23);
+    const rimR = rimL.clone();
+    rimR.position.x = 0.72;
+    const roofWash = new THREE.Mesh(
+      new THREE.BoxGeometry(1.46, 0.004, 1.42),
+      new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.0, depthWrite: false })
+    );
+    roofWash.position.set(0, 1.332, -0.23);
+    roofGlow.add(rimF, rimB, rimL, rimR, roofWash);
+    roofGlow.visible = false;
+    roofGlow.userData.rimMat = roofRimMat;
+    roofGlow.userData.washMat = roofWash.material;
+    roofGroup.add(roofGlow);
+    roofGroup.visible = true;
+    car.add(roofGroup);
+    function makeCrook(jacket, pants, skinTone, masked) {
+      const crook = new THREE.Group();
+      const jacketMap = paintClothWeave("#" + jacket.toString(16).padStart(6, "0"));
+      const pantsMap = paintClothWeave("#" + pants.toString(16).padStart(6, "0"));
+      const maskMap = paintCrookFace("#1c2228", true);
+      const faceMap = paintCrookFace("#" + skinTone.toString(16).padStart(6, "0"), false);
+      const gloveMap = paintClothWeave("#1c1a18");
+      const maskClothMap = paintClothWeave("#4e5964");
+      const shirtHex = masked ? "#2a3138" : "#3a2c26";
+      const shirtMap = paintClothWeave(shirtHex);
+      textures.push(jacketMap, pantsMap, maskMap, faceMap, gloveMap, shirtMap, maskClothMap);
+      const cloth = new THREE.MeshStandardMaterial({ map: jacketMap, color: 0xffffff, roughness: 0.68, metalness: masked ? 0.06 : 0.04, side: THREE.DoubleSide });
+      const pantMat = new THREE.MeshStandardMaterial({ map: pantsMap, color: 0xffffff, roughness: 0.78, metalness: 0.02, side: THREE.DoubleSide });
+      const shirtMat = new THREE.MeshStandardMaterial({ map: shirtMap, color: 0xffffff, roughness: 0.74, metalness: 0.02, side: THREE.DoubleSide });
+      const skinMat = new THREE.MeshStandardMaterial({ color: skinTone, roughness: 0.52, metalness: 0.02, side: THREE.DoubleSide });
+      const faceMat = new THREE.MeshStandardMaterial({ map: faceMap, color: 0xffffff, roughness: 0.52, metalness: 0.02, side: THREE.DoubleSide, emissive: 0x5a342c, emissiveIntensity: 0.08 });
+      const maskMat = new THREE.MeshStandardMaterial({ map: maskMap, color: 0xffffff, roughness: 0.78, metalness: 0.0, side: THREE.DoubleSide, emissive: 0x3a4654, emissiveIntensity: 0.22 });
+      const maskClothMat = new THREE.MeshStandardMaterial({ map: maskClothMap, color: 0x4a5560, roughness: 0.80, metalness: 0.0, side: THREE.DoubleSide, emissive: 0x2a343e, emissiveIntensity: 0.12 });
+      const gloveMat = new THREE.MeshStandardMaterial({ map: gloveMap, color: 0xffffff, roughness: 0.7, metalness: 0.04, side: THREE.DoubleSide });
+      const shoeMat = new THREE.MeshStandardMaterial({ color: 0x161412, roughness: 0.52, metalness: 0.1 });
+      const hairMat = new THREE.MeshStandardMaterial({ color: 0x1a120e, roughness: 0.78, metalness: 0.02 });
+      const collarMat = new THREE.MeshStandardMaterial({ map: jacketMap, color: 0xffffff, roughness: 0.72 });
+      const beltMat = new THREE.MeshStandardMaterial({ color: 0x1a1612, roughness: 0.55, metalness: 0.12 });
+      const buckleMat = new THREE.MeshStandardMaterial({ color: 0xb8a878, roughness: 0.32, metalness: 0.7 });
+      const zipMatCloth = new THREE.MeshStandardMaterial({ color: 0x8a9096, roughness: 0.28, metalness: 0.72 });
+      const bones = [];
+      const joints = {};
+      function bone(name, parent, x, y, z) {
+        const b = new THREE.Bone();
+        b.name = name;
+        b.position.set(x, y, z);
+        if (parent) parent.add(b);
+        bones.push(b);
+        joints[name] = b;
+        return b;
+      }
+      const pelvis = bone("pelvis", null, 0, 0.48, 0);
+      const chest = bone("chest", pelvis, 0, 0.20, 0);
+      const neck = bone("neck", chest, 0, 0.22, 0.012);
+      const head = bone("head", neck, 0, 0.12, 0.012);
+      bone("upperL", chest, -0.175, 0.12, 0);
+      bone("foreL", joints.upperL, -0.02, -0.25, 0.01);
+      bone("handL", joints.foreL, 0, -0.23, 0.012);
+      bone("upperR", chest, 0.175, 0.12, 0);
+      bone("foreR", joints.upperR, 0.02, -0.25, 0.01);
+      bone("handR", joints.foreR, 0, -0.23, 0.012);
+      bone("thighL", pelvis, -0.09, -0.04, 0);
+      bone("shinL", joints.thighL, 0, -0.27, 0);
+      bone("footL", joints.shinL, 0, -0.25, 0.03);
+      bone("thighR", pelvis, 0.09, -0.04, 0);
+      bone("shinR", joints.thighR, 0, -0.27, 0);
+      bone("footR", joints.shinR, 0, -0.25, 0.03);
+      const boneIndex = {};
+      for (let i = 0; i < bones.length; i++) boneIndex[bones[i].name] = i;
+      function makeBuf() { return { P: [], N: [], U: [], SI: [], SW: [], I: [] }; }
+      const bufs = { cloth: makeBuf(), pants: makeBuf(), skin: makeBuf(), face: makeBuf(), mask: makeBuf(), maskCloth: makeBuf(), shoe: makeBuf(), glove: makeBuf(), hair: makeBuf() };
+      function addLoft(part, rings, segs, boneA, boneB, shape, faceUv) {
+        const buf = bufs[part];
+        const start = buf.P.length / 3;
+        for (let r = 0; r < rings.length; r++) {
+          const ring = rings[r];
+          const t = rings.length === 1 ? 0 : r / (rings.length - 1);
+          for (let s = 0; s <= segs; s++) {
+            const a = (s / segs) * Math.PI * 2;
+            const cx = Math.cos(a);
+            const cz = Math.sin(a);
+            let rx = ring.rx;
+            let rz = ring.rz;
+            let ox = 0;
+            let oz = 0;
+            if (shape) {
+              const sh = shape(a, t);
+              rx *= sh.rx == null ? 1 : sh.rx;
+              rz *= sh.rz == null ? 1 : sh.rz;
+              ox = sh.ox || 0;
+              oz = sh.oz || 0;
+            }
+            const x = ring.x + cx * rx + ox;
+            const y = ring.y;
+            const z = ring.z + cz * rz + oz;
+            let nx = cx / Math.max(0.001, rx);
+            let nz = cz / Math.max(0.001, rz);
+            const nl = Math.hypot(nx, nz) || 1;
+            const w = boneB == null ? 1 : (t < 0.28 ? 1 : t > 0.72 ? 0.12 : 1 - (t - 0.28) / 0.44 * 0.88);
+            buf.P.push(x, y, z);
+            buf.N.push(nx / nl, 0.04, nz / nl);
+            const u = faceUv ? (((0.5 + Math.atan2(cx, cz) / (Math.PI * 2)) % 1 + 1) % 1) : (s / segs);
+            buf.U.push(u, t);
+            buf.SI.push(boneA, boneB == null ? boneA : boneB, 0, 0);
+            buf.SW.push(w, 1 - w, 0, 0);
+          }
+        }
+        for (let r = 0; r < rings.length - 1; r++) {
+          for (let s = 0; s < segs; s++) {
+            const a = start + r * (segs + 1) + s;
+            const b = a + segs + 1;
+            buf.I.push(a, b, a + 1, a + 1, b, b + 1);
+          }
+        }
+        const r0 = rings[0];
+        const bottom = buf.P.length / 3;
+        buf.P.push(r0.x, r0.y, r0.z);
+        buf.N.push(0, -1, 0);
+        buf.U.push(0.5, 0);
+        buf.SI.push(boneA, boneA, 0, 0);
+        buf.SW.push(1, 0, 0, 0);
+        for (let s = 0; s < segs; s++) buf.I.push(bottom, start + s + 1, start + s);
+        const last = rings[rings.length - 1];
+        const topStart = start + (rings.length - 1) * (segs + 1);
+        const top = buf.P.length / 3;
+        const capBone = boneB == null ? boneA : boneB;
+        buf.P.push(last.x, last.y, last.z);
+        buf.N.push(0, 1, 0);
+        buf.U.push(0.5, 1);
+        buf.SI.push(capBone, capBone, 0, 0);
+        buf.SW.push(1, 0, 0, 0);
+        for (let s = 0; s < segs; s++) buf.I.push(top, topStart + s, topStart + s + 1);
+      }
+      function limb(part, x0, y0, z0, x1, y1, z1, r0, rMid, r1, boneA, boneB, segs) {
+        const rings = [];
+        for (let i = 0; i <= 14; i++) {
+          const t = i / 14;
+          const bulge = t < 0.42 ? r0 + (rMid - r0) * (t / 0.42) : rMid + (r1 - rMid) * ((t - 0.42) / 0.58);
+          rings.push({ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, z: z0 + (z1 - z0) * t, rx: bulge, rz: bulge * 0.88 });
+        }
+        addLoft(part, rings, segs || 18, boneA, boneB);
+      }
+      function torsoShape(a, t) {
+        const front = Math.sin(a);
+        const side = Math.abs(Math.cos(a));
+        const pec = t > 0.52 && t < 0.84 && front > 0.04 ? 1 + front * 0.16 : 1;
+        const lat = t > 0.40 && t < 0.80 ? 1 + side * 0.07 : 1;
+        const waist = t > 0.10 && t < 0.40 ? 0.82 : 1;
+        const delt = t > 0.78 ? 1 + side * 0.10 : 1;
+        return { rx: lat * waist * delt, rz: pec, oz: front > 0 ? front * 0.028 : -0.014 };
+      }
+      function headShape(a, t) {
+        const front = Math.max(0, Math.sin(a));
+        const back = Math.max(0, -Math.sin(a));
+        const side = Math.abs(Math.cos(a));
+        const jaw = t < 0.38 ? 0.86 + t * 0.28 : 1;
+        const chin = t < 0.14 ? 0.84 + t * 0.9 : 1;
+        const brow = t > 0.52 && t < 0.70 ? 1.04 : 1;
+        const temple = side > 0.55 && t > 0.48 && t < 0.76 ? 0.94 : 1;
+        const occiput = back > 0.15 && t > 0.40 && t < 0.88 ? 1.05 : 1;
+        const cheek = front > 0.25 && t > 0.28 && t < 0.50 ? 1.03 : 1;
+        const jawCorner = side > 0.50 && t < 0.32 ? 0.92 : 1;
+        const nose = front > 0.72 && t > 0.34 && t < 0.54 ? (masked ? 1.06 : 1.12) : 1;
+        const bridge = front > 0.80 && t > 0.48 && t < 0.62 ? 1.04 : 1;
+        const crown = t > 0.90 ? 0.96 : 1;
+        const faceFlat = front > 0.30 && t > 0.30 && t < 0.68 ? 0.96 : 1;
+        return {
+          rx: jaw * brow * temple * chin * occiput * cheek * jawCorner * crown,
+          rz: jaw * chin * nose * bridge * crown * faceFlat,
+          oz: front * 0.010 + (nose > 1 ? front * 0.010 : 0) + back * 0.008
+        };
+      }
+      addLoft("cloth", [
+        { x: 0, y: 0.33, z: 0.000, rx: 0.142, rz: 0.100 },
+        { x: 0, y: 0.40, z: 0.000, rx: 0.146, rz: 0.102 },
+        { x: 0, y: 0.48, z: 0.002, rx: 0.150, rz: 0.104 },
+        { x: 0, y: 0.56, z: 0.004, rx: 0.158, rz: 0.110 },
+        { x: 0, y: 0.64, z: 0.006, rx: 0.172, rz: 0.118 },
+        { x: 0, y: 0.72, z: 0.008, rx: 0.186, rz: 0.124 },
+        { x: 0, y: 0.80, z: 0.006, rx: 0.192, rz: 0.122 },
+        { x: 0, y: 0.86, z: 0.002, rx: 0.176, rz: 0.112 },
+        { x: 0, y: 0.91, z: 0.000, rx: 0.128, rz: 0.090 },
+        { x: 0, y: 0.945, z: 0.000, rx: 0.078, rz: 0.066 }
+      ], 44, boneIndex.pelvis, boneIndex.chest, torsoShape);
+      addLoft("cloth", [
+        { x: -0.175, y: 0.72, z: 0, rx: 0.064, rz: 0.060 },
+        { x: -0.205, y: 0.76, z: 0, rx: 0.074, rz: 0.068 },
+        { x: -0.228, y: 0.72, z: 0, rx: 0.058, rz: 0.054 }
+      ], 16, boneIndex.upperL, boneIndex.upperL);
+      addLoft("cloth", [
+        { x: 0.175, y: 0.72, z: 0, rx: 0.064, rz: 0.060 },
+        { x: 0.205, y: 0.76, z: 0, rx: 0.074, rz: 0.068 },
+        { x: 0.228, y: 0.72, z: 0, rx: 0.058, rz: 0.054 }
+      ], 16, boneIndex.upperR, boneIndex.upperR);
+      addLoft("pants", [
+        { x: 0, y: 0.36, z: 0, rx: 0.150, rz: 0.110 },
+        { x: 0, y: 0.44, z: 0, rx: 0.156, rz: 0.114 },
+        { x: 0, y: 0.52, z: 0, rx: 0.148, rz: 0.108 }
+      ], 22, boneIndex.pelvis, boneIndex.pelvis);
+      limb("cloth", -0.21, 0.74, 0, -0.29, 0.49, 0.02, 0.070, 0.082, 0.054, boneIndex.upperL, boneIndex.foreL, 20);
+      limb("cloth", -0.29, 0.49, 0.02, -0.32, 0.26, 0.04, 0.052, 0.058, 0.040, boneIndex.foreL, boneIndex.handL, 18);
+      limb("cloth", 0.21, 0.74, 0, 0.29, 0.49, 0.02, 0.070, 0.082, 0.054, boneIndex.upperR, boneIndex.foreR, 20);
+      limb("cloth", 0.29, 0.49, 0.02, 0.32, 0.26, 0.04, 0.052, 0.058, 0.040, boneIndex.foreR, boneIndex.handR, 18);
+      function addHand(sign) {
+        const hx = sign * 0.32;
+        const boneA = sign < 0 ? boneIndex.handL : boneIndex.handR;
+        const part = masked ? "glove" : "skin";
+        addLoft(part, [
+          { x: hx, y: 0.272, z: 0.038, rx: 0.026, rz: 0.022 },
+          { x: hx, y: 0.240, z: 0.048, rx: 0.038, rz: 0.020 },
+          { x: hx, y: 0.206, z: 0.056, rx: 0.042, rz: 0.018 },
+          { x: hx, y: 0.174, z: 0.060, rx: 0.038, rz: 0.016 }
+        ], 16, boneA, boneA);
+        for (let f = 0; f < 4; f++) {
+          const fx = hx + (f - 1.5) * 0.020;
+          const tip = 0.078 - Math.abs(f - 1.5) * 0.012;
+          const curl = 0.010 + Math.abs(f - 1.5) * 0.004;
+          limb(part, fx, 0.174, 0.062, fx + sign * 0.002, tip, 0.086 + curl, 0.011, 0.010, 0.007, boneA, boneA, 8);
+        }
+        limb(part, hx - sign * 0.030, 0.226, 0.046, hx - sign * 0.058, 0.148, 0.078, 0.013, 0.012, 0.008, boneA, boneA, 8);
+      }
+      addHand(-1);
+      addHand(1);
+      limb("pants", -0.092, 0.44, 0, -0.098, 0.18, 0.01, 0.072, 0.082, 0.056, boneIndex.thighL, boneIndex.shinL, 20);
+      limb("pants", -0.098, 0.18, 0.01, -0.098, -0.05, 0.015, 0.054, 0.060, 0.042, boneIndex.shinL, boneIndex.footL, 18);
+      limb("pants", 0.092, 0.44, 0, 0.098, 0.18, 0.01, 0.072, 0.082, 0.056, boneIndex.thighR, boneIndex.shinR, 20);
+      limb("pants", 0.098, 0.18, 0.01, 0.098, -0.05, 0.015, 0.054, 0.060, 0.042, boneIndex.shinR, boneIndex.footR, 18);
+      addLoft("shoe", [
+        { x: -0.098, y: -0.03, z: 0.02, rx: 0.038, rz: 0.056 },
+        { x: -0.098, y: 0.01, z: 0.05, rx: 0.042, rz: 0.092 },
+        { x: -0.098, y: 0.045, z: 0.07, rx: 0.038, rz: 0.078 },
+        { x: -0.098, y: 0.06, z: 0.03, rx: 0.034, rz: 0.048 }
+      ], 16, boneIndex.footL, boneIndex.footL);
+      addLoft("shoe", [
+        { x: 0.098, y: -0.03, z: 0.02, rx: 0.038, rz: 0.056 },
+        { x: 0.098, y: 0.01, z: 0.05, rx: 0.042, rz: 0.092 },
+        { x: 0.098, y: 0.045, z: 0.07, rx: 0.038, rz: 0.078 },
+        { x: 0.098, y: 0.06, z: 0.03, rx: 0.034, rz: 0.048 }
+      ], 16, boneIndex.footR, boneIndex.footR);
+      addLoft(masked ? "maskCloth" : "skin", [
+        { x: 0, y: 0.918, z: 0.008, rx: 0.062, rz: 0.056 },
+        { x: 0, y: 0.952, z: 0.010, rx: 0.056, rz: 0.052 },
+        { x: 0, y: 0.986, z: 0.012, rx: 0.054, rz: 0.050 },
+        { x: 0, y: 1.018, z: 0.014, rx: 0.058, rz: 0.054 },
+        { x: 0, y: 1.046, z: 0.016, rx: 0.064, rz: 0.058 }
+      ], 24, boneIndex.neck, boneIndex.head);
+      const headPart = masked ? "mask" : "face";
+      addLoft(headPart, [
+        { x: 0, y: 1.012, z: 0.016, rx: 0.058, rz: 0.062 },
+        { x: 0, y: 1.040, z: 0.018, rx: 0.072, rz: 0.076 },
+        { x: 0, y: 1.070, z: 0.016, rx: 0.082, rz: 0.084 },
+        { x: 0, y: 1.102, z: 0.010, rx: 0.088, rz: 0.088 },
+        { x: 0, y: 1.134, z: 0.004, rx: 0.090, rz: 0.088 },
+        { x: 0, y: 1.164, z: -0.002, rx: 0.086, rz: 0.084 },
+        { x: 0, y: 1.190, z: -0.004, rx: 0.074, rz: 0.074 },
+        { x: 0, y: 1.210, z: -0.004, rx: 0.052, rz: 0.052 },
+        { x: 0, y: 1.224, z: -0.002, rx: 0.026, rz: 0.026 },
+        { x: 0, y: 1.232, z: -0.002, rx: 0.010, rz: 0.010 }
+      ], 48, boneIndex.head, boneIndex.head, headShape, true);
+      if (!masked) {
+        addLoft("hair", [
+          { x: 0, y: 1.108, z: -0.010, rx: 0.086, rz: 0.084 },
+          { x: 0, y: 1.136, z: -0.012, rx: 0.098, rz: 0.096 },
+          { x: 0, y: 1.164, z: -0.012, rx: 0.102, rz: 0.100 },
+          { x: 0, y: 1.190, z: -0.010, rx: 0.096, rz: 0.094 },
+          { x: 0, y: 1.212, z: -0.006, rx: 0.076, rz: 0.074 },
+          { x: 0, y: 1.228, z: -0.004, rx: 0.046, rz: 0.046 },
+          { x: 0, y: 1.240, z: -0.002, rx: 0.016, rz: 0.016 }
+        ], 36, boneIndex.head, boneIndex.head, function (a, t) {
+          const front = Math.max(0, Math.sin(a));
+          const side = Math.abs(Math.cos(a));
+          let hairline = 1.06;
+          if (t < 0.22 && front > 0.42) hairline = 0.22;
+          else if (t < 0.38 && front > 0.24) hairline = 0.70;
+          else if (t < 0.20 && side > 0.50) hairline = 0.86;
+          const wave = 1 + Math.sin(a * 5.0 + t * 8.0) * 0.03;
+          return { rx: hairline * wave, rz: hairline * wave * (front > 0.40 && t < 0.28 ? 0.90 : 1.04), oz: front > 0.35 && t < 0.30 ? 0.002 : -0.012 };
+        });
+      }
+      function geoFrom(part) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(part.P, 3));
+        geo.setAttribute("normal", new THREE.Float32BufferAttribute(part.N, 3));
+        geo.setAttribute("uv", new THREE.Float32BufferAttribute(part.U, 2));
+        geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(part.SI, 4));
+        geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(part.SW, 4));
+        geo.setIndex(part.I);
+        geo.computeVertexNormals();
+        return geo;
+      }
+      const skeleton = new THREE.Skeleton(bones);
+      const mats = { cloth, pants: pantMat, skin: skinMat, face: faceMat, mask: maskMat, maskCloth: maskClothMat, shoe: shoeMat, glove: gloveMat, hair: hairMat };
+      crook.add(pelvis);
+      const skinned = [];
+      Object.keys(bufs).forEach((key) => {
+        if (!bufs[key].P.length) return;
+        const mesh = new THREE.SkinnedMesh(geoFrom(bufs[key]), mats[key]);
+        mesh.castShadow = true;
+        mesh.frustumCulled = false;
+        mesh.userData.keepMaterial = true;
+        crook.add(mesh);
+        skinned.push(mesh);
+      });
+      crook.updateMatrixWorld(true);
+      for (let i = 0; i < skinned.length; i++) skinned[i].bind(skeleton);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.012, 10, 22), masked ? maskMat : collarMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.scale.set(1.04, 0.88, 1);
+      collar.position.set(0, 0.012, 0.010);
+      collar.visible = true;
+      neck.add(collar);
+      const shirtFront = new THREE.Mesh(new THREE.SphereGeometry(0.062, 16, 12), shirtMat);
+      shirtFront.scale.set(0.92, 0.78, 0.28);
+      shirtFront.position.set(0, 0.046, 0.098);
+      chest.add(shirtFront);
+      const lapelL = new THREE.Mesh(roundBox(0.034, 0.14, 0.012, 0.005, 5), cloth);
+      lapelL.position.set(-0.042, 0.018, 0.118);
+      lapelL.rotation.z = 0.22;
+      const lapelR = lapelL.clone();
+      lapelR.position.x = 0.042;
+      lapelR.rotation.z = -0.22;
+      chest.add(lapelL, lapelR);
+      const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.22, 0.008), zipMatCloth);
+      zipper.position.set(0, -0.028, 0.122);
+      chest.add(zipper);
+      const pocketL = new THREE.Mesh(roundBox(0.052, 0.038, 0.008, 0.005, 4), cloth);
+      pocketL.position.set(-0.072, -0.068, 0.118);
+      const pocketR = pocketL.clone();
+      pocketR.position.x = 0.072;
+      chest.add(pocketL, pocketR);
+      const belt = new THREE.Mesh(new THREE.TorusGeometry(0.142, 0.010, 8, 20), beltMat);
+      belt.rotation.x = Math.PI / 2;
+      belt.scale.set(1.02, 0.76, 1);
+      belt.position.set(0, -0.10, 0.01);
+      pelvis.add(belt);
+      const buckle = new THREE.Mesh(roundBox(0.034, 0.022, 0.012, 0.004, 4), buckleMat);
+      buckle.position.set(0, -0.10, 0.124);
+      pelvis.add(buckle);
+      if (masked) {
+        const maskRim = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.011, 8, 20), maskMat);
+        maskRim.rotation.x = Math.PI / 2;
+        maskRim.position.set(0, 0.004, 0.012);
+        neck.add(maskRim);
+        const maskSeam = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.12, 0.006), maskClothMat);
+        maskSeam.position.set(0, 0.082, -0.078);
+        head.add(maskSeam);
+      } else {
+        [-1, 1].forEach((sign) => {
+          const ear = new THREE.Mesh(new THREE.SphereGeometry(0.016, 12, 10), skinMat);
+          ear.scale.set(0.34, 0.92, 0.58);
+          ear.position.set(sign * 0.074, 0.080, 0.0);
+          head.add(ear);
+        });
+      }
+      if (masked) {
+        const eyeWhite = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.42, metalness: 0.02 });
+        const eyeDark = new THREE.MeshStandardMaterial({ color: 0x1a2420, roughness: 0.35, metalness: 0.04 });
+        [-1, 1].forEach((sign) => {
+          const eye = new THREE.Mesh(new THREE.SphereGeometry(0.016, 12, 10), eyeWhite);
+          eye.scale.set(1.15, 0.72, 0.38);
+          eye.position.set(sign * 0.028, 0.092, 0.078);
+          eye.userData.keepMaterial = true;
+          head.add(eye);
+          const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.007, 10, 8), eyeDark);
+          pupil.position.set(sign * 0.028, 0.092, 0.086);
+          pupil.userData.keepMaterial = true;
+          head.add(pupil);
+        });
+      }
+      const cuffL = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.010, 8, 14), cloth);
+      cuffL.rotation.x = Math.PI / 2;
+      cuffL.position.set(0, -0.22, 0.02);
+      joints.foreL.add(cuffL);
+      const cuffR = cuffL.clone();
+      joints.foreR.add(cuffR);
+      joints.thighL.rotation.x = -1.22;
+      joints.thighR.rotation.x = -1.22;
+      joints.shinL.rotation.x = 1.28;
+      joints.shinR.rotation.x = 1.28;
+      joints.upperL.rotation.x = -0.92;
+      joints.upperR.rotation.x = -0.92;
+      joints.foreL.rotation.x = -0.42;
+      joints.foreR.rotation.x = -0.42;
+      crook.userData.joints = joints;
+      crook.updateMatrixWorld(true);
+      return crook;
+    }
+    const driver = makeCrook(0x1a2430, 0x12161c, 0xc49a78, true);
+    driver.scale.setScalar(1.00);
+    driver.position.set(-0.32, 0.28, 0.16);
+    driver.rotation.y = 0.18;
+    driver.visible = false;
+    car.add(driver);
+    const robber = makeCrook(0x3c241c, 0x1c2836, 0xc49674, false);
+    robber.scale.setScalar(1.04);
+    robber.position.set(0.28, 0.38, -0.66);
+    robber.rotation.y = 2.92;
     robber.visible = false;
     car.add(robber);
+    const bag = new THREE.Group();
+    const fabricMap = paintDuffelFabric();
+    fabricMap.repeat.set(2.2, 1.4);
+    textures.push(fabricMap);
+    const bagMat = new THREE.MeshStandardMaterial({ map: fabricMap, color: 0xffffff, roughness: 0.90, metalness: 0.02, side: THREE.DoubleSide });
+    const bagDark = new THREE.MeshStandardMaterial({ color: 0x2a241c, roughness: 0.94, side: THREE.DoubleSide });
+    const strapMat = new THREE.MeshStandardMaterial({ color: 0x3a2c20, roughness: 0.74 });
+    const zipMat = new THREE.MeshStandardMaterial({ color: 0xc5ccd2, roughness: 0.26, metalness: 0.74 });
+    function loftOpenDuffel(inset) {
+      const len = 0.70 - inset * 2;
+      const hw = 0.175 - inset;
+      const hh = 0.128 - inset;
+      const rings = 24;
+      const segs = 28;
+      const startA = Math.PI * 0.5 + 0.78;
+      const endA = Math.PI * 0.5 - 0.78 + Math.PI * 2;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+      function section(a, taper) {
+        const n = 3.4;
+        const cx = Math.cos(a);
+        const cy = Math.sin(a);
+        const x = Math.sign(cx || 1) * hw * taper * Math.pow(Math.abs(cx), 2 / n);
+        const y = Math.sign(cy || 1) * hh * taper * Math.pow(Math.abs(cy), 2 / n);
+        return [x, y];
+      }
+      for (let r = 0; r <= rings; r++) {
+        const u = r / rings;
+        const x = -len * 0.5 + u * len;
+        const taper = 0.78 + 0.22 * Math.sin(u * Math.PI);
+        for (let s = 0; s <= segs; s++) {
+          const t = s / segs;
+          const a = startA + (endA - startA) * t;
+          const wrinkle = 1 + Math.sin(u * 16 + t * 8) * 0.012;
+          const p = section(a, taper * wrinkle);
+          positions.push(x, p[1] + hh, p[0]);
+          uvs.push(u * 2.2, t * 1.4);
+        }
+      }
+      for (let r = 0; r < rings; r++) {
+        for (let s = 0; s < segs; s++) {
+          const a = r * (segs + 1) + s;
+          const b = a + segs + 1;
+          indices.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+    function duffelEnd(sign) {
+      const geo = new THREE.CircleGeometry(0.128, 28);
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        const z = pos.getX(i);
+        const n = 3.4;
+        const ay = Math.abs(y) / 0.128;
+        const az = Math.abs(z) / 0.128;
+        const k = Math.pow(Math.pow(ay, n) + Math.pow(az, n), 1 / n) || 1;
+        pos.setXY(i, (z / k) * 1.18, (y / k) * 0.92);
+      }
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, bagMat);
+      mesh.rotation.y = sign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      mesh.position.set(sign * 0.348, 0.128, 0);
+      return mesh;
+    }
+    const bagShell = new THREE.Mesh(loftOpenDuffel(0), bagMat);
+    const bagLiner = new THREE.Mesh(loftOpenDuffel(0.014), bagDark);
+    const bagEndL = duffelEnd(-1);
+    const bagEndR = duffelEnd(1);
+    const bagFloor = new THREE.Mesh(roundBox(0.52, 0.018, 0.26, 0.04, 8), bagDark);
+    bagFloor.position.y = 0.028;
+    const lipY = 0.128 + Math.sin(Math.PI * 0.5 + 0.78) * 0.118;
+    const lipZ = Math.cos(Math.PI * 0.5 + 0.78) * 0.168;
+    const bagLipL = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.62, 14), bagMat);
+    bagLipL.rotation.z = Math.PI / 2;
+    bagLipL.position.set(0, lipY, lipZ);
+    const bagLipR = bagLipL.clone();
+    bagLipR.position.z = -lipZ;
+    const zipTape = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.008, 0.016), zipMat);
+    zipTape.position.set(0, lipY + 0.004, lipZ + 0.006);
+    const zipTapeB = zipTape.clone();
+    zipTapeB.position.z = -lipZ - 0.006;
+    const bagFlap = new THREE.Mesh(roundBox(0.58, 0.014, 0.16, 0.03, 8), bagMat);
+    bagFlap.position.set(0, lipY - 0.01, -lipZ - 0.20);
+    bagFlap.rotation.x = -2.42;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.010, 10, 22, Math.PI), strapMat);
+    handle.position.set(-0.14, lipY + 0.01, 0.0);
+    handle.rotation.y = Math.PI / 2;
+    const handleB = handle.clone();
+    handleB.position.x = 0.14;
+    const teeth = [];
+    for (let t = 0; t < 32; t++) {
+      const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.007, 0.007), zipMat);
+      const u = t / 31;
+      tooth.position.set(-0.30 + u * 0.60, lipY + 0.010, lipZ + 0.012);
+      teeth.push(tooth);
+    }
+    const zipPull = new THREE.Mesh(roundBox(0.016, 0.030, 0.012, 0.003, 4), zipMat);
+    zipPull.position.set(0.26, lipY - 0.006, lipZ + 0.016);
+    const strapLong = new THREE.Mesh(new THREE.TorusGeometry(0.20, 0.009, 8, 24, Math.PI), strapMat);
+    strapLong.rotation.x = Math.PI / 2;
+    strapLong.position.set(0, 0.13, 0.18);
+    const cashMap = paintCashBill();
+    textures.push(cashMap);
+    const cashMat = new THREE.MeshStandardMaterial({ map: cashMap, color: 0xffffff, roughness: 0.52, emissive: 0x1d5a22, emissiveIntensity: 0.16 });
+    const cashEdge = new THREE.MeshStandardMaterial({ color: 0x6eae52, roughness: 0.50, emissive: 0x163816, emissiveIntensity: 0.06 });
+    const cashBand = new THREE.MeshStandardMaterial({ color: 0xf6e6b0, roughness: 0.46 });
+    function cashStack(x, y, z, ry) {
+      const stack = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.128, 0.048, 0.064), cashEdge);
+      body.position.y = 0.024;
+      const top = new THREE.Mesh(new THREE.PlaneGeometry(0.126, 0.062), cashMat);
+      top.rotation.x = -Math.PI / 2;
+      top.position.y = 0.049;
+      const side = new THREE.Mesh(new THREE.PlaneGeometry(0.126, 0.042), cashMat);
+      side.position.set(0, 0.023, 0.0325);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.132, 0.011, 0.068), cashBand);
+      band.position.y = 0.023;
+      for (let i = 0; i < 8; i++) {
+        const edge = new THREE.Mesh(new THREE.BoxGeometry(0.129, 0.0016, 0.065), cashEdge);
+        edge.position.y = 0.004 + i * 0.0050;
+        stack.add(edge);
+      }
+      stack.add(body, top, side, band);
+      stack.position.set(x, y, z);
+      stack.rotation.y = ry || 0;
+      return stack;
+    }
+    const cashA = cashStack(-0.14, 0.150, 0.02, 0.10);
+    const cashB = cashStack(0.14, 0.152, -0.01, -0.14);
+    const cashC = cashStack(-0.02, 0.198, 0.04, 0.18);
+    const cashD = cashStack(0.05, 0.156, -0.05, 0.26);
+    cashA.scale.setScalar(1.28);
+    cashB.scale.setScalar(1.24);
+    cashC.scale.setScalar(1.32);
+    cashD.scale.setScalar(1.22);
+    const billA = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.068), cashMat);
+    billA.position.set(0.16, 0.248, -0.02);
+    billA.rotation.set(-1.05, 0.42, 0.10);
+    const billB = billA.clone();
+    billB.position.set(-0.18, 0.242, -0.04);
+    billB.rotation.set(-1.02, -0.38, -0.08);
+    const gemMat = new THREE.MeshStandardMaterial({ color: 0x2ad4ff, emissive: 0x0a7cff, emissiveIntensity: 0.55, roughness: 0.08, metalness: 0.28, flatShading: true });
+    const gemCoreMat = new THREE.MeshStandardMaterial({ color: 0xe8ffff, emissive: 0x7af0ff, emissiveIntensity: 0.42, roughness: 0.12, metalness: 0.12, flatShading: true });
+    function gem(scale, x, y, z, rx, ry, rz) {
+      const group = new THREE.Group();
+      const r = 0.046 * scale;
+      const pavilion = new THREE.Mesh(new THREE.ConeGeometry(r, r * 1.22, 8), gemMat);
+      pavilion.rotation.x = Math.PI;
+      pavilion.position.y = -r * 0.28;
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.52, r, r * 0.46, 8), gemMat);
+      crown.position.y = r * 0.34;
+      const table = new THREE.Mesh(new THREE.CircleGeometry(r * 0.50, 8), gemCoreMat);
+      table.rotation.x = -Math.PI / 2;
+      table.position.y = r * 0.575;
+      const girdle = new THREE.Mesh(new THREE.TorusGeometry(r * 0.98, r * 0.06, 6, 8), gemCoreMat);
+      girdle.rotation.x = Math.PI / 2;
+      girdle.position.y = r * 0.10;
+      group.add(pavilion, crown, table, girdle);
+      group.position.set(x, y, z);
+      group.rotation.set(rx, ry, rz);
+      return group;
+    }
+    const gemA = gem(1.72, -0.08, 0.292, 0.08, 0.22, 0.40, 0.10);
+    const gemB = gem(1.64, 0.06, 0.304, 0.10, -0.16, 0.85, 0.08);
+    const gemC = gem(1.58, 0.18, 0.286, 0.04, 0.18, -0.50, 0.14);
+    const gemD = gem(1.52, -0.20, 0.278, 0.02, -0.12, 0.22, -0.10);
+    const gemE = gem(1.68, 0.00, 0.318, 0.00, 0.08, -0.70, 0.06);
+    bag.add(bagShell, bagLiner, bagFloor, bagEndL, bagEndR, bagLipL, bagLipR, zipTape, zipTapeB, bagFlap, handle, handleB, strapLong, zipPull, ...teeth, cashA, cashB, cashC, cashD, billA, billB, gemA, gemB, gemC, gemD, gemE);
+    bag.scale.setScalar(1.38);
+    bag.position.set(-0.24, 0.76, -0.48);
+    bag.rotation.set(0.46, 0.08, 0.0);
+    bag.visible = false;
+    car.add(bag);
+    const cabinLight = new THREE.PointLight(0xffe6c8, 2.15, 5.4, 1.35);
+    cabinLight.position.set(-0.18, 1.34, 0.28);
+    cabinLight.visible = false;
+    car.add(cabinLight);
     const beacon = new THREE.Mesh(
       new THREE.OctahedronGeometry(1.55, 0),
       new THREE.MeshBasicMaterial({ color: 0xff3b2a })
@@ -7066,30 +8753,94 @@ function boot(THREE) {
     colliders.push({ minX: -143, maxX: -137, minZ: 522, maxZ: 718, h: 10.2 });
     markOccupied(-282, -218, 12, 78);
     const bridge = new THREE.Group();
-    const stoneMaps = paintStone(2404);
-    textures.push(stoneMaps.map, stoneMaps.emissiveMap);
+    const graniteMap = paintBridgeGranite();
+    textures.push(graniteMap);
     const stone = new THREE.MeshStandardMaterial({
-      map: stoneMaps.map,
-      emissiveMap: stoneMaps.emissiveMap,
-      emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.14,
-      roughness: 0.78,
-      color: 0xb7b1a6
+      map: graniteMap,
+      roughness: 0.84,
+      metalness: 0.04,
+      color: 0xffffff
     });
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(24, 1.4, 196), new THREE.MeshStandardMaterial({ color: 0x4a4742, roughness: 0.9 }));
+    const asphaltMap = paintBridgeAsphalt();
+    asphaltMap.repeat.set(6, 28);
+    textures.push(asphaltMap);
+    const plankMap = paintBridgePlanks();
+    plankMap.repeat.set(1, 1);
+    textures.push(plankMap);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(24, 1.4, 196), new THREE.MeshStandardMaterial({ color: 0x3e4246, roughness: 0.86, metalness: 0.05 }));
     deck.position.y = 8.1;
-    const roadSkin = new THREE.Mesh(new THREE.BoxGeometry(16.4, 0.08, 194), new THREE.MeshStandardMaterial({ color: 0x3a3834, roughness: 0.94 }));
+    const roadGeo = new THREE.BoxGeometry(16.4, 0.08, 194);
+    paintBoxUVs(roadGeo, 4.2);
+    const roadSkin = new THREE.Mesh(roadGeo, new THREE.MeshStandardMaterial({ map: asphaltMap, color: 0xffffff, roughness: 0.92, metalness: 0.04 }));
     roadSkin.position.y = 8.84;
-    const walkL = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.16, 194), new THREE.MeshStandardMaterial({ color: 0x8a8176, roughness: 0.82 }));
+    const walkGeoL = new THREE.BoxGeometry(3.4, 0.16, 194);
+    paintBoxUVs(walkGeoL, 1.15);
+    const walkL = new THREE.Mesh(walkGeoL, new THREE.MeshStandardMaterial({ map: plankMap, color: 0xffffff, roughness: 0.86, metalness: 0.02 }));
     walkL.position.set(-9.6, 8.92, 0);
-    const walkR = walkL.clone();
-    walkR.position.x = 9.6;
-    const railL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.25, 196), new THREE.MeshStandardMaterial({ color: 0x9a9288, roughness: 0.42, metalness: 0.28 }));
-    railL.position.set(-11.7, 9.45, 0);
+    const walkGeoR = new THREE.BoxGeometry(3.4, 0.16, 194);
+    paintBoxUVs(walkGeoR, 1.15);
+    const walkR = new THREE.Mesh(walkGeoR, walkL.material);
+    walkR.position.set(9.6, 8.92, 0);
+    const curbL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 194), deck.material);
+    curbL.position.set(-8.18, 8.96, 0);
+    const curbR = curbL.clone();
+    curbR.position.x = 8.18;
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0x3a424a, roughness: 0.36, metalness: 0.72 });
+    const railMat = cableMat;
+    const railL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 196), railMat);
+    railL.position.set(-11.7, 9.92, 0);
     const railR = railL.clone();
     railR.position.x = 11.7;
-    bridge.add(deck, roadSkin, walkL, walkR, railL, railR);
-    const cableMat = new THREE.MeshStandardMaterial({ color: 0x8a8176, roughness: 0.34, metalness: 0.55 });
+    const railMidL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 196), railMat);
+    railMidL.position.set(-11.7, 9.48, 0);
+    const railMidR = railMidL.clone();
+    railMidR.position.x = 11.7;
+    bridge.add(railMidL, railMidR);
+    for (let z = -96; z <= 96; z += 4) {
+      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.08, 0.07), railMat);
+      postL.position.set(-11.7, 9.42, z);
+      const postR = postL.clone();
+      postR.position.x = 11.7;
+      bridge.add(postL, postR);
+    }
+    const lineMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.52, metalness: 0.03, vertexColors: true });
+    const lineYellow = lineMat;
+    const lineWhite = lineMat;
+    const centerGeoL = new THREE.BoxGeometry(0.10, 0.012, 192);
+    paintColor(centerGeoL, 0xd4ae22);
+    const centerL = new THREE.Mesh(centerGeoL, lineYellow);
+    centerL.position.set(-0.12, 8.89, 0);
+    const centerGeoR = new THREE.BoxGeometry(0.10, 0.012, 192);
+    paintColor(centerGeoR, 0xd4ae22);
+    const centerR = new THREE.Mesh(centerGeoR, lineYellow);
+    centerR.position.x = 0.12;
+    centerR.position.set(0.12, 8.89, 0);
+    const edgeGeoL = new THREE.BoxGeometry(0.10, 0.012, 192);
+    paintColor(edgeGeoL, 0xe6eaee);
+    const edgeL = new THREE.Mesh(edgeGeoL, lineWhite);
+    edgeL.position.set(-7.7, 8.89, 0);
+    const edgeGeoR = new THREE.BoxGeometry(0.10, 0.012, 192);
+    paintColor(edgeGeoR, 0xe6eaee);
+    const edgeR = new THREE.Mesh(edgeGeoR, lineWhite);
+    edgeR.position.set(7.7, 8.89, 0);
+    deck.receiveShadow = true;
+    roadSkin.receiveShadow = true;
+    walkL.receiveShadow = true;
+    walkR.receiveShadow = true;
+    curbL.receiveShadow = true;
+    curbR.receiveShadow = true;
+    bridge.add(deck, roadSkin, walkL, walkR, curbL, curbR, railL, railR, centerL, centerR, edgeL, edgeR);
+    for (let z = -92; z <= 92; z += 8) {
+      const dashGeoL = new THREE.BoxGeometry(0.10, 0.012, 3.4);
+      paintColor(dashGeoL, 0xe6eaee);
+      const dashL = new THREE.Mesh(dashGeoL, lineWhite);
+      dashL.position.set(-3.9, 8.89, z);
+      const dashGeoR = new THREE.BoxGeometry(0.10, 0.012, 3.4);
+      paintColor(dashGeoR, 0xe6eaee);
+      const dashR = new THREE.Mesh(dashGeoR, lineWhite);
+      dashR.position.set(3.9, 8.89, z);
+      bridge.add(dashL, dashR);
+    }
     for (let i = -1; i <= 1; i += 2) {
       const pierL = new THREE.Mesh(new THREE.BoxGeometry(5.6, 36, 8.4), stone);
       pierL.position.set(-7.8, 22.2, i * 38);
@@ -7109,7 +8860,7 @@ function boot(THREE) {
       const band = new THREE.Mesh(new THREE.BoxGeometry(22.2, 1.05, 8.4), stone);
       band.position.set(0, 35.2, i * 38);
       bridge.add(pierL, pierR, colL, colR, cap, crown, peak, band);
-      const voidMat = new THREE.MeshStandardMaterial({ color: 0x141210, roughness: 0.95 });
+      const voidMat = deck.material;
       for (let a = -1; a <= 1; a += 2) {
         const opening = new THREE.Mesh(new THREE.BoxGeometry(4.05, 15.2, 6.4), voidMat);
         opening.position.set(a * 5.15, 17.4, i * 38);
@@ -7170,9 +8921,13 @@ function boot(THREE) {
     const paintedStone = new Set();
     bridge.traverse((obj) => {
       if (!obj.isMesh || obj.material !== stone || !obj.geometry || paintedStone.has(obj.geometry)) return;
-      if (obj.geometry.type === "BoxGeometry") paintBoxUVs(obj.geometry, 3.6);
+      paintBoxUVs(obj.geometry, 3.6);
       paintedStone.add(obj.geometry);
     });
+    deck.castShadow = true;
+    roadSkin.castShadow = false;
+    walkL.castShadow = false;
+    walkR.castShadow = false;
     bridge.position.set(-150, 0, 620);
     bridge.rotation.y = 0;
     group.add(bridge);
@@ -7223,11 +8978,11 @@ function boot(THREE) {
     riverTex.repeat.set(8, 8);
     textures.push(riverTex);
     const river = new THREE.Mesh(
-      new THREE.PlaneGeometry(280, 260),
+      new THREE.PlaneGeometry(196, 168),
       new THREE.MeshStandardMaterial({ map: riverTex, color: 0xd5e4ea, roughness: 0.12, metalness: 0.55, emissive: 0x071820, emissiveIntensity: 0.08 })
     );
     river.rotation.x = -Math.PI / 2;
-    river.position.set(-150, 0.08, 620);
+    river.position.set(-150, 0.08, 652);
     group.add(river);
     const police = [];
     for (let i = 0; i < 2; i++) {
@@ -7290,23 +9045,73 @@ function boot(THREE) {
     const webWrap = new THREE.Group();
     const wrapMat = new THREE.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0.92 });
     for (let i = 0; i < 9; i++) {
-      const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.55, 6), wrapMat);
+      const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.85, 6), wrapMat);
       strand.rotation.z = -0.7 + i * 0.18;
       strand.rotation.y = (i % 2 ? 0.35 : -0.28);
       strand.position.set((i - 4) * 0.08, (i % 3) * 0.06, 0);
       webWrap.add(strand);
     }
     for (let i = 0; i < 5; i++) {
-      const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.35, 6), wrapMat);
+      const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.65, 6), wrapMat);
       strand.rotation.x = 1.15;
       strand.rotation.z = -0.4 + i * 0.2;
       strand.position.set(0, 0.04 * i, (i - 2) * 0.08);
       webWrap.add(strand);
     }
     webWrap.visible = false;
+    const robberWrap = new THREE.Group();
+    const robberWrapMat = new THREE.MeshBasicMaterial({ color: 0xf7fcff });
+    function addWrapBand(radius, tube, y, tilt) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 7, 18), robberWrapMat);
+      band.rotation.x = Math.PI / 2 + (tilt || 0);
+      band.position.set(0, y, 0.02);
+      band.frustumCulled = false;
+      robberWrap.add(band);
+    }
+    function addWrapStrap(len, radius, x, y, z, rx, ry, rz) {
+      const strap = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 7), robberWrapMat);
+      strap.position.set(x, y, z);
+      strap.rotation.set(rx || 0, ry || 0, rz || 0);
+      strap.frustumCulled = false;
+      robberWrap.add(strap);
+    }
+    addWrapBand(0.168, 0.022, 0.3, 0.08);
+    addWrapBand(0.176, 0.02, 0.4, -0.1);
+    addWrapBand(0.17, 0.02, 0.5, 0.07);
+    addWrapStrap(0.46, 0.02, 0, 0.42, 0.12, 0.08, 0.04, 0.92);
+    addWrapStrap(0.46, 0.02, 0, 0.42, 0.12, -0.08, -0.04, -0.92);
+    addWrapStrap(0.38, 0.018, 0, 0.4, 0.13, 0.12, 0.02, 0.18);
+    addWrapStrap(0.38, 0.018, 0, 0.4, 0.13, -0.1, -0.02, -0.18);
+    addWrapStrap(0.28, 0.016, 0.16, 0.52, 0.08, 0.22, 0.1, 0.62);
+    addWrapStrap(0.28, 0.016, -0.16, 0.52, 0.08, 0.22, -0.1, -0.62);
+    addWrapStrap(0.22, 0.015, 0.18, 0.34, 0.1, 1.15, 0.2, 0.15);
+    addWrapStrap(0.22, 0.015, -0.18, 0.34, 0.1, 1.15, -0.2, -0.15);
+    addWrapStrap(0.34, 0.014, 0.02, 0.46, 0.14, 0.2, 0.4, 1.15);
+    addWrapStrap(0.34, 0.014, -0.02, 0.38, 0.14, -0.16, -0.35, -1.05);
+    addWrapStrap(0.26, 0.013, 0.0, 0.56, 0.1, 0.35, 0.1, 0.4);
+    const splat = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), robberWrapMat);
+    splat.scale.set(1.35, 0.72, 0.42);
+    splat.position.set(0, 0.43, 0.15);
+    splat.frustumCulled = false;
+    const cuffL = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.014, 6, 12), robberWrapMat);
+    cuffL.rotation.x = Math.PI / 2;
+    cuffL.position.set(-0.2, 0.28, 0.16);
+    cuffL.frustumCulled = false;
+    const cuffR = cuffL.clone();
+    cuffR.position.x = 0.2;
+    const pinL = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.18, 6), robberWrapMat);
+    pinL.position.set(-0.22, 0.18, 0.08);
+    pinL.rotation.z = 0.35;
+    pinL.frustumCulled = false;
+    const pinR = pinL.clone();
+    pinR.position.x = 0.22;
+    pinR.rotation.z = -0.35;
+    robberWrap.add(splat, cuffL, cuffR, pinL, pinR);
+    robberWrap.visible = false;
+    robber.add(robberWrap);
     scene.add(webA, webB, webC, webD, webE, webF, webWrap);
     return {
-      group, car, robber, warehouse, bridge, npcs, police, beacon, beam, webA, webB, webC, webD, webE, webF, webWrap,
+      group, car, robber, driver, bag, roof: roofGroup, roofMesh: roof, roofLip, roofGlow, cabin: cabinGroup, glass: glassGroup, interior, cabinLight, warehouse, bridge, npcs, police, beacon, beam, webA, webB, webC, webD, webE, webF, webWrap, robberWrap,
       carPos: new THREE.Vector3(),
       carYaw: 0,
       carSpeed: 0,
@@ -7376,7 +9181,10 @@ function boot(THREE) {
     weapon = wheelPick;
     wheelOpen = false;
     document.getElementById("wheel").classList.remove("on");
-    if (storyPhase !== "tutorial1" && storyPhase !== "tutorial2" && storyPhase !== "choice") setFocus(false);
+    if (storyPhase !== "tutorial1" && storyPhase !== "tutorial2" && storyPhase !== "choice" && storyPhase !== "pull" && storyPhase !== "roof" && storyPhase !== "driver") setFocus(false);
+    if (storyPhase === "roof" && weapon === "fist") {
+      hidePrompt();
+    }
   }
 
   function chasePath() {
@@ -7401,6 +9209,7 @@ function boot(THREE) {
       }
       cleaned.push(p);
     }
+    cleaned.push([-164, 494], [-156, 506], [-152, 516], [-150, 530], [-150, 552]);
     if (story) story.path = cleaned;
     return cleaned;
   }
@@ -7422,72 +9231,536 @@ function boot(THREE) {
     return { x: last[0], z: last[1], i: path.length - 2, yaw: Math.atan2(last[0] - prev[0], last[1] - prev[1]) };
   }
 
+  function resetStoryActors() {
+    if (!story) return;
+    story.webA.visible = false;
+    story.webB.visible = false;
+    if (story.webC) story.webC.visible = false;
+    if (story.webD) story.webD.visible = false;
+    if (story.webE) story.webE.visible = false;
+    if (story.webF) story.webF.visible = false;
+    if (story.webWrap) story.webWrap.visible = false;
+    if (story.robberWrap) story.robberWrap.visible = false;
+    for (let i = 0; i < story.police.length; i++) story.police[i].visible = false;
+    if (story.roof) {
+      story.roof.visible = true;
+      story.roof.position.set(0, 0, 0);
+      story.roof.rotation.set(0, 0, 0);
+    }
+    if (story.roofMesh) {
+      story.roofMesh.visible = true;
+      story.roofMesh.position.set(0, 1.278, -0.23);
+      story.roofMesh.rotation.set(0, 0, 0);
+    }
+    if (story.roofLip) {
+      story.roofLip.visible = true;
+      story.roofLip.position.set(0, -0.028, -0.72);
+      story.roofLip.rotation.set(0, 0, 0);
+    }
+    if (story.roofGlow) {
+      story.roofGlow.visible = false;
+      if (story.roofGlow.userData.rimMat) story.roofGlow.userData.rimMat.opacity = 0;
+      if (story.roofGlow.userData.washMat) story.roofGlow.userData.washMat.opacity = 0;
+    }
+    restoreClosedCabin();
+    if (story.interior) story.interior.visible = true;
+    if (story.driver) {
+      if (story.driver.parent !== story.car) story.car.add(story.driver);
+      story.driver.visible = false;
+      story.driver.rotation.set(0, 0.18, 0);
+      if (story.driver.userData.joints) {
+        const j = story.driver.userData.joints;
+        j.thighL.rotation.x = -1.22;
+        j.thighR.rotation.x = -1.22;
+        j.shinL.rotation.x = 1.28;
+        j.shinR.rotation.x = 1.28;
+        j.upperL.rotation.x = -0.85;
+        j.upperR.rotation.x = -0.85;
+      }
+      fitStoryDriver(false);
+    }
+    if (story.robber) {
+      if (story.robber.parent !== story.car) story.car.add(story.robber);
+      story.robber.visible = false;
+      story.robber.position.set(0.28, 0.38, -0.66);
+      story.robber.rotation.set(0, 2.92, 0);
+      story.robber.scale.setScalar(1.12);
+    }
+    if (story.bag) {
+      story.bag.visible = false;
+      story.bag.position.set(-0.22, 0.74, -0.50);
+      story.bag.rotation.set(0.38, 0.10, 0.0);
+      story.bag.scale.setScalar(1.34);
+    }
+    story.driverWorld = null;
+    story.car.rotation.x = 0;
+    story.car.rotation.z = 0;
+  }
+
+  function lookAtPoint(x, y, z) {
+    const dx = x - pos.x;
+    const dy = y - pos.y;
+    const dz = z - pos.z;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    pitch = Math.asin(clamp(dy / len, -1, 1));
+    yaw = Math.atan2(-dx, -dz);
+  }
+
+  function facadeAim(c) {
+    const cx = (c.minX + c.maxX) * 0.5;
+    const cz = (c.minZ + c.maxZ) * 0.5;
+    const dx = pos.x - cx;
+    const dz = pos.z - cz;
+    let x = cx;
+    let z = cz;
+    if (Math.abs(dx) > Math.abs(dz)) x = dx > 0 ? c.maxX - 0.08 : c.minX + 0.08;
+    else z = dz > 0 ? c.maxZ - 0.08 : c.minZ + 0.08;
+    const introAim = storyPhase === "drop" || storyPhase === "tutorial1";
+    const y = introAim
+      ? Math.min(c.h - 2.4, Math.max(11.2, Math.min(13.6, pos.y - 12.2)))
+      : Math.min(c.h - 2.2, Math.max(16, pos.y + 3.4));
+    return { x, y, z, h: c.h };
+  }
+
+  function findIdealSwing() {
+    let fx = -Math.sin(yaw);
+    let fz = -Math.cos(yaw);
+    const introAim = !!(story && story.car && (storyPhase === "drop" || storyPhase === "tutorial1"));
+    if (introAim) {
+      const tx = story.car.position.x - pos.x;
+      const tz = story.car.position.z - pos.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      fx = tx / tl;
+      fz = tz / tl;
+    }
+    let best = null;
+    let bestScore = -Infinity;
+    const near = nearbyColliders(pos.x, pos.z, 92);
+    for (let i = 0; i < near.length; i++) {
+      const c = near[i];
+      if (c.h < 16) continue;
+      const aim = facadeAim(c);
+      const dx = aim.x - pos.x;
+      const dz = aim.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 10 || d > 78) continue;
+      const facing = (dx * fx + dz * fz) / d;
+      const score = facing * (introAim ? 42 : 18) + c.h * 0.1 - Math.abs(d - 30) * 0.16 + (facing > 0.15 ? 8 : 0);
+      if (introAim && facing < 0.55) continue;
+      if (score > bestScore) {
+        bestScore = score;
+        best = aim;
+      }
+    }
+    if (!best && introAim) {
+      for (let i = 0; i < near.length; i++) {
+        const c = near[i];
+        if (c.h < 16) continue;
+        const aim = facadeAim(c);
+        const dx = aim.x - pos.x;
+        const dz = aim.z - pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 10 || d > 78) continue;
+        const facing = (dx * fx + dz * fz) / d;
+        if (facing < 0.22) continue;
+        const score = facing * 28 + c.h * 0.08 - Math.abs(d - 30) * 0.12;
+        if (score > bestScore) {
+          bestScore = score;
+          best = aim;
+        }
+      }
+    }
+    if (!best) {
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (c.h < 18) continue;
+        const aim = facadeAim(c);
+        const d = Math.hypot(aim.x - pos.x, aim.z - pos.z);
+        if (d < 12 || d > 90) continue;
+        const score = c.h - d * 0.2;
+        if (score > bestScore) {
+          bestScore = score;
+          best = aim;
+        }
+      }
+    }
+    return best;
+  }
+
+  function stickStoryToCar() {
+    if (!story || !story.car) return;
+    const fx = Math.sin(story.carYaw);
+    const fz = Math.cos(story.carYaw);
+    const rx = Math.cos(story.carYaw);
+    const rz = -Math.sin(story.carYaw);
+    const carScale = story.car.scale.x || 1;
+    if (storyPhase === "driver") {
+      pos.x = story.car.position.x - fx * 1.22 * carScale + rx * 0.78 * carScale;
+      pos.z = story.car.position.z - fz * 1.22 * carScale + rz * 0.78 * carScale;
+      pos.y = story.car.position.y + 1.18 * carScale + EYE;
+    } else if (storyPhase === "rip") {
+      pos.x = story.car.position.x - fx * 1.12 * carScale + rx * 0.02 * carScale;
+      pos.z = story.car.position.z - fz * 1.12 * carScale + rz * 0.02 * carScale;
+      pos.y = story.car.position.y + 0.98 * carScale + EYE;
+    } else {
+      story.car.updateMatrixWorld(true);
+      const stand = story.car.localToWorld(new THREE.Vector3(0.0, 1.412, -0.23));
+      pos.x = stand.x;
+      pos.z = stand.z;
+      pos.y = stand.y + EYE;
+    }
+    vel.set(0, 0, 0);
+    grounded = true;
+    swinging = false;
+    zipping = false;
+  }
+
+  function pushStoryOutOfBuildings(pad) {
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      if (pos.y > c.h + 1.6) continue;
+      if (pos.x > c.minX - pad && pos.x < c.maxX + pad && pos.z > c.minZ - pad && pos.z < c.maxZ + pad) {
+        const cx = (c.minX + c.maxX) * 0.5;
+        const cz = (c.minZ + c.maxZ) * 0.5;
+        const dx = pos.x - cx;
+        const dz = pos.z - cz;
+        const len = Math.hypot(dx, dz) || 1;
+        pos.x += (dx / len) * (pad + 0.85);
+        pos.z += (dz / len) * (pad + 0.85);
+      }
+    }
+  }
+
+  function holdFlipSwing() {
+    if (!story || !story.car) return;
+    climbing = false;
+    grounded = false;
+    pushStoryOutOfBuildings(2.4);
+    const path = chasePath();
+    let best = path[0];
+    let bestD = Infinity;
+    for (let i = 0; i < path.length; i++) {
+      const d = Math.hypot(pos.x - path[i][0], pos.z - path[i][1]);
+      if (d < bestD) { bestD = d; best = path[i]; }
+    }
+    if (bestD > 7) {
+      pos.x += (best[0] - pos.x) * 0.22;
+      pos.z += (best[1] - pos.z) * 0.22;
+    }
+    if (pos.y < 16.4) pos.y = 16.4;
+    if (pos.y > 24.5) pos.y = 24.5;
+    if (!swinging) {
+      swinging = true;
+      const tx = story.car.position.x - pos.x;
+      const tz = story.car.position.z - pos.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      anchor.set(pos.x - (tx / tl) * 7, pos.y + 16, pos.z - (tz / tl) * 7);
+      ropeLen = Math.hypot(anchor.x - pos.x, anchor.y - pos.y, anchor.z - pos.z);
+      webGrow = 1;
+    }
+    if (vel.y < -1.4) vel.y = -1.4;
+    if (vel.y > 1.2) vel.y = 1.2;
+    const tx = story.car.position.x - pos.x;
+    const tz = story.car.position.z - pos.z;
+    const tl = Math.hypot(tx, tz) || 1;
+    if (Math.hypot(vel.x, vel.z) < 8) {
+      vel.x = (tx / tl) * 10;
+      vel.z = (tz / tl) * 10;
+    }
+  }
+
+  function holdPullSwing() {
+    if (!story || !story.car) return;
+    const fx = Math.sin(story.carYaw);
+    const fz = Math.cos(story.carYaw);
+    const rx = Math.cos(story.carYaw);
+    const rz = -Math.sin(story.carYaw);
+    const hangX = story.car.position.x - fx * 7.4 + rx * 3.6;
+    const hangZ = story.car.position.z - fz * 7.4 + rz * 3.6;
+    const hangY = story.car.position.y + 7.15;
+    if (!storyBeat.pullPlaced) {
+      pos.set(hangX, hangY, hangZ);
+      storyBeat.pullPlaced = true;
+    } else {
+      pos.x += (hangX - pos.x) * 0.22;
+      pos.z += (hangZ - pos.z) * 0.22;
+      pos.y += (hangY - pos.y) * 0.28;
+    }
+    grounded = false;
+    swinging = true;
+    anchor.set(hangX - fx * 2.2 - rx * 1.4, hangY + 15.8, hangZ - fz * 2.2 - rz * 1.4);
+    ropeLen = Math.hypot(anchor.x - pos.x, anchor.y - pos.y, anchor.z - pos.z);
+    webGrow = 1;
+    wristSide = 1;
+    vel.set(fx * 2.4, -0.15, fz * 2.4);
+  }
+
+  function fitStoryDriver(openCabin) {
+    if (!story || !story.driver) return;
+    const j = story.driver.userData.joints;
+    if (openCabin) {
+      story.driver.scale.setScalar(0.94);
+      story.driver.position.set(-0.30, 0.30, -0.06);
+      story.driver.rotation.set(0.02, 0.02, 0);
+      if (j) {
+        j.chest.rotation.set(0.08, 0.02, 0);
+        j.neck.rotation.set(-0.04, 0.02, 0);
+        j.head.rotation.set(-0.04, 0.02, 0);
+        j.upperL.rotation.set(-0.78, 0.12, 0.22);
+        j.upperR.rotation.set(-0.74, -0.10, -0.20);
+        j.foreL.rotation.set(-0.82, 0.04, 0.08);
+        j.foreR.rotation.set(-0.78, -0.04, -0.08);
+        j.handL.rotation.set(0.10, 0.02, 0.04);
+        j.handR.rotation.set(0.10, -0.02, -0.04);
+        j.thighL.rotation.set(-1.22, 0, 0.04);
+        j.thighR.rotation.set(-1.22, 0, -0.04);
+        j.shinL.rotation.set(1.28, 0, 0);
+        j.shinR.rotation.set(1.28, 0, 0);
+      }
+    } else {
+      story.driver.scale.setScalar(1.04);
+      story.driver.position.set(-0.32, 0.26, 0.16);
+      story.driver.rotation.set(0, 0.12, 0);
+      if (j) {
+        j.chest.rotation.set(0, 0, 0);
+        j.neck.rotation.set(0, 0, 0);
+        j.head.rotation.set(0, 0, 0);
+        j.upperL.rotation.set(-0.92, 0, 0);
+        j.upperR.rotation.set(-0.92, 0, 0);
+        j.foreL.rotation.set(-0.42, 0, 0);
+        j.foreR.rotation.set(-0.42, 0, 0);
+      }
+    }
+  }
+
+  function driverWorldPos() {
+    const v = new THREE.Vector3();
+    if (story && story.driver) {
+      story.driver.updateMatrixWorld(true);
+      const head = story.driver.userData.joints && story.driver.userData.joints.head;
+      if (head) {
+        head.getWorldPosition(v);
+        v.y += 0.06 * (story.driver.scale.y || 1);
+      } else {
+        story.driver.getWorldPosition(v);
+        v.y += 0.98 * (story.driver.scale.y || 1);
+      }
+    }
+    return v;
+  }
+
   function beginStory() {
-    storyPhase = "tutorial1";
+    storyPhase = "drop";
     storyDist = 0;
     driving = false;
     choice = "";
-    storyBeat = { swingPrompt: true, swung: false, flipPrompt: false, chased: false, caught: false };
-    if (story) {
-      story.webA.visible = false;
-      story.webB.visible = false;
-      if (story.webC) story.webC.visible = false;
-      if (story.webD) story.webD.visible = false;
-      if (story.webE) story.webE.visible = false;
-      if (story.webF) story.webF.visible = false;
-      if (story.webWrap) story.webWrap.visible = false;
-      for (let i = 0; i < story.police.length; i++) story.police[i].visible = false;
-    }
+    dropT = 0;
+    cutKind = "";
+    introSwing = true;
+    roofPulse = 0;
+    weapon = "web";
+    wheelPick = "web";
+    storyBeat = {
+      drop: false, swingPrompt: false, swung: false, flipPrompt: false, pullPrompt: false, pullPlaced: false,
+      roofPrompt: false, ripped: false, driverPrompt: false, driverOut: false, boarded: false,
+      backseat: false, caught: false, roofHits: 0
+    };
+    resetStoryActors();
     document.getElementById("choice").hidden = true;
     document.getElementById("story-end").hidden = true;
     document.getElementById("chase-hud").hidden = true;
     story.path = null;
     const path = chasePath();
-    const start = pointAlongPath(path, 118);
-    const ahead = pointAlongPath(path, 146);
+    const start = pointAlongPath(path, 1088);
+    const ahead = pointAlongPath(path, 1136);
     thirdPerson = true;
     hero.visible = true;
     storySpawnX = start.x;
     storySpawnZ = start.z;
-    pos.set(start.x, groundHeight(start.x, start.z) + EYE, start.z);
+    const dirx = ahead.x - start.x;
+    const dirz = ahead.z - start.z;
+    const dirl = Math.hypot(dirx, dirz) || 1;
+    pos.set(start.x, 27.2, start.z);
+    vel.set((dirx / dirl) * 7.6, -1.05, (dirz / dirl) * 7.6);
+    yaw = Math.atan2(-dirx, -dirz);
+    pitch = -0.22;
+    grounded = false;
+    swinging = true;
+    introSwing = true;
+    anchor.set(start.x - (dirx / dirl) * 10, 42.5, start.z - (dirz / dirl) * 10);
+    ropeLen = Math.hypot(anchor.x - pos.x, anchor.y - pos.y, anchor.z - pos.z);
+    webGrow = 1;
+    swingAge = 0.2;
     setCourseVisible(false);
-    vel.set(0, 0, 0);
-    yaw = Math.atan2(-(ahead.x - start.x), -(ahead.z - start.z));
-    pitch = -0.06;
-    grounded = true;
     spawnChaseCar(true);
-    setFocus(true);
-    showPrompt("Hold Left Click to swing.");
+    storyAim = findIdealSwing();
+    setFocus(false);
+    hidePrompt();
   }
 
   function updateStory(dt) {
     if (gameMode !== "story" || storyPhase === "off" || storyPhase === "done") return;
     storyDist += Math.hypot(vel.x, vel.z) * dt;
-    if (storyPhase === "tutorial1" && !storyBeat.swung && (swinging || storyDist > 10)) {
-      storyBeat.swung = true;
-      storyPhase = "swing";
-      setFocus(false);
-      hidePrompt();
-    }
     const traveled = Math.max(storyDist, Math.hypot(pos.x - storySpawnX, pos.z - storySpawnZ));
+    if (storyPhase === "drop" || storyPhase === "tutorial1") {
+      if (pos.y > 28.4) pos.y = 28.4;
+      if (vel.y > -0.75) vel.y = -0.75;
+      if (vel.y < -2.2) vel.y = -2.2;
+      if (pos.y < 16.2) {
+        pos.y = 16.2;
+        if (vel.y < 0) vel.y = -0.45;
+      }
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (pos.y > c.h + 1.2) continue;
+        if (pos.x > c.minX - 1.8 && pos.x < c.maxX + 1.8 && pos.z > c.minZ - 1.8 && pos.z < c.maxZ + 1.8) {
+          const cx = (c.minX + c.maxX) * 0.5;
+          const cz = (c.minZ + c.maxZ) * 0.5;
+          const dx = pos.x - cx;
+          const dz = pos.z - cz;
+          const len = Math.hypot(dx, dz) || 1;
+          pos.x += (dx / len) * 0.55;
+          pos.z += (dz / len) * 0.55;
+        }
+      }
+    }
+    if (storyPhase === "drop") {
+      dropT += dt;
+      if (!storyAim) storyAim = findIdealSwing();
+      if (!storyBeat.swingPrompt && dropT > 1.15) {
+        storyBeat.swingPrompt = true;
+        storyBeat.drop = true;
+        storyPhase = "tutorial1";
+        const aim = findIdealSwing();
+        storyAim = aim;
+        if (aim) lookAtPoint(aim.x, aim.y, aim.z);
+        applyLook();
+        updateAim();
+        setFocus(true);
+        showPrompt("Aim the crosshair and hold the mouse to swing.");
+      }
+    }
+    if (storyPhase === "tutorial1") {
+      if (pos.y < 15.4) {
+        pos.y = 15.4;
+        if (vel.y < -1.2) vel.y = -1.2;
+      }
+      const playerHold = webMouse || webTouch || forceWeb;
+      if (playerHold && !storyBeat.swung) {
+        introSwing = false;
+        if (swinging) releaseWeb(0);
+        webLatched = false;
+        applyLook();
+        updateAim();
+        if (tryAttach()) {
+          storyBeat.swung = true;
+          storyPhase = "swing";
+          setFocus(false);
+          hidePrompt();
+        }
+      }
+    }
     if (storyPhase === "swing" && !storyBeat.flipPrompt && (traveled > 16 || (!swinging && storyBeat.swung && traveled > 6))) {
       storyBeat.flipPrompt = true;
       storyPhase = "tutorial2";
+      holdFlipSwing();
       setFocus(true);
       showPrompt("Press E to flip and chase the car!");
     }
-    if (story.car.visible && !driving && storyPhase !== "cutscene" && storyPhase !== "choice" && storyPhase !== "drive" && storyPhase !== "done") updateChaseCar(dt);
-    if (!driving && storyPhase !== "cutscene" && storyPhase !== "done" && storyPhase !== "choice") {
+    if (storyPhase === "tutorial2") holdFlipSwing();
+    const onBridgeDeck = !!(story.bridge
+      && story.car.position.z > story.bridge.position.z - 82
+      && story.car.position.y > 7.2
+      && Math.abs(story.car.position.x - story.bridge.position.x) < 12);
+    const playerCar = Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z);
+    if (storyPhase === "chase" && !storyBeat.pullPrompt && onBridgeDeck && playerCar < 42) {
+      storyBeat.pullPrompt = true;
+      storyPhase = "pull";
+      if (story.bridge) {
+        story.car.position.x = story.bridge.position.x;
+        story.car.position.z = Math.max(story.car.position.z, story.bridge.position.z - 64);
+        story.car.position.y = 8.7;
+        story.carYaw = 0;
+        story.car.rotation.set(0, 0, 0);
+        story.carSpeed = 0;
+      }
+      holdPullSwing();
+      setFocus(true);
+      lookAtPoint(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
+      showPrompt("Right click / two-finger trackpad press to pull yourself to the getaway car.");
+    }
+    if (storyPhase === "pull" && !storyBeat.caught && !zipping && !zipHeld) {
+      holdPullSwing();
+    }
+    if (storyBeat.ripped && storyPhase !== "rip") {
+      if (story.roof) story.roof.visible = false;
+      clearOpenedCabin();
+      if (story.driver && story.driver.visible && story.driver.parent === story.car) fitStoryDriver(true);
+    } else if (story.driver && story.driver.visible && story.driver.parent === story.car && story.roof && story.roof.visible) {
+      fitStoryDriver(false);
+    }
+    if (storyPhase === "roof" || storyPhase === "driver" || storyPhase === "rip") stickStoryToCar();
+    if (storyPhase === "roof") {
+      roofPulse += dt * 6;
+      if (story.roofGlow) {
+        story.roofGlow.visible = true;
+        const pulse = 0.5 + 0.5 * Math.sin(roofPulse);
+        const rimOpacity = 0.42 + pulse * 0.28;
+        if (story.roofGlow.userData.rimMat) {
+          story.roofGlow.userData.rimMat.opacity = rimOpacity;
+          story.roofGlow.userData.rimMat.color.setHex(pulse > 0.5 ? 0xffd36a : 0xffb43a);
+        }
+        if (story.roofGlow.userData.washMat) story.roofGlow.userData.washMat.opacity = 0;
+        story.roofGlow.traverse((obj) => {
+          if (obj.isMesh && obj.material && obj.material.transparent && obj.material !== story.roofGlow.userData.washMat) {
+            obj.material.opacity = rimOpacity;
+          }
+        });
+      }
+      if (story.roofMesh && story.roofMesh.userData.baseMat) {
+        story.roofMesh.material = story.roofMesh.userData.baseMat;
+        if (story.roofMesh.material.emissive) {
+          story.roofMesh.material.emissive.setHex(0x6a1420);
+          story.roofMesh.material.emissiveIntensity = 0.16 + Math.sin(roofPulse) * 0.08;
+        }
+      }
+    } else {
+      if (story.roofGlow) {
+        story.roofGlow.visible = false;
+        if (story.roofGlow.userData.rimMat) story.roofGlow.userData.rimMat.opacity = 0;
+        if (story.roofGlow.userData.washMat) story.roofGlow.userData.washMat.opacity = 0;
+      }
+      if (story.roofMesh && story.roofMesh.userData.baseMat) {
+        story.roofMesh.material = story.roofMesh.userData.baseMat;
+        if (story.roofMesh.material.emissive) {
+          story.roofMesh.material.emissive.setHex(0x2a060c);
+          story.roofMesh.material.emissiveIntensity = 0.08;
+        }
+      }
+    }
+    if (story.cabinLight) {
+      const cabinOn = !!(story.car.visible && (storyPhase === "driver" || storyPhase === "rip" || storyPhase === "backseat" || storyPhase === "choice" || storyPhase === "cutscene" || storyPhase === "done"));
+      story.cabinLight.visible = cabinOn;
+      if (cabinOn && (storyPhase === "driver" || storyPhase === "rip")) {
+        story.cabinLight.position.set(-0.22, 1.36, 0.34);
+        story.cabinLight.intensity = 1.45;
+      } else if (cabinOn) {
+        story.cabinLight.position.set(0.02, 1.42, -0.18);
+        story.cabinLight.intensity = 1.55;
+      }
+    }
+    if (story.car.visible && !driving && storyPhase !== "cutscene" && storyPhase !== "choice" && storyPhase !== "drive" && storyPhase !== "done" && storyPhase !== "backseat") updateChaseCar(dt);
+    if (!driving && storyPhase !== "cutscene" && storyPhase !== "done" && storyPhase !== "choice" && storyPhase !== "backseat" && storyPhase !== "rip") {
       thirdPerson = true;
       hero.visible = true;
-      if (grounded && !swinging && !zipping && !flipping) keepStoryOnAvenue();
+      if (grounded && !swinging && !zipping && !flipping && storyPhase !== "roof" && storyPhase !== "driver" && storyPhase !== "drop") keepStoryOnAvenue();
     }
     if (storyPhase === "drive") updateDrive(dt);
-    if (storyPhase === "cutscene") updateCutscene(dt);
+    if (storyPhase === "cutscene" || storyPhase === "rip" || storyPhase === "backseat") updateCutscene(dt);
     updateWaypoint();
     updateChaseHud();
     if (story.beacon) {
-      const showMark = story.car.visible && !driving && storyPhase !== "cutscene" && storyPhase !== "done" && storyPhase !== "choice";
+      const showMark = story.car.visible && !driving && storyPhase !== "cutscene" && storyPhase !== "done" && storyPhase !== "choice" && storyPhase !== "roof" && storyPhase !== "driver" && storyPhase !== "rip" && storyPhase !== "backseat" && storyPhase !== "pull";
       story.beacon.visible = showMark;
       if (story.beam) story.beam.visible = showMark;
       story.beacon.rotation.y += dt * 2.4;
@@ -7524,12 +9797,20 @@ function boot(THREE) {
 
   function spawnChaseCar(ahead) {
     const path = chasePath();
-    const spot = pointAlongPath(path, ahead ? 142 : 156);
+    const spot = pointAlongPath(path, ahead ? 1100 : 1160);
     story.car.position.set(spot.x, 0, spot.z);
     story.carYaw = spot.yaw;
     story.car.rotation.y = story.carYaw;
     story.car.visible = true;
-    story.robber.visible = true;
+    story.robber.visible = false;
+    if (story.driver) {
+      story.driver.visible = true;
+      fitStoryDriver(false);
+    }
+    if (story.bag) story.bag.visible = false;
+    if (story.roof) story.roof.visible = true;
+    restoreClosedCabin();
+    if (story.interior) story.interior.visible = true;
     story.beacon.visible = true;
     if (story.beam) story.beam.visible = true;
     story.pathIndex = spot.i;
@@ -7538,54 +9819,242 @@ function boot(THREE) {
 
   function updateChaseCar(dt) {
     if (driving) return;
+    if (storyPhase === "roof" || storyPhase === "rip" || storyPhase === "driver" || storyPhase === "pull" && storyBeat.caught) {
+      story.carSpeed = 0;
+      return;
+    }
     const pts = chasePath();
     let i = story.pathIndex;
     if (i >= pts.length - 1) i = pts.length - 2;
-    const a = pts[i];
+    if (i < 0) i = 0;
     const b = pts[Math.min(pts.length - 1, i + 1)];
     const dx = b[0] - story.car.position.x;
     const dz = b[1] - story.car.position.z;
-    if (Math.hypot(dx, dz) < 5 && i < pts.length - 2) story.pathIndex++;
-    const yawTo = Math.atan2(b[0] - a[0], b[1] - a[1]);
+    if (Math.hypot(dx, dz) < 6 && i < pts.length - 2) story.pathIndex++;
+    const yawTo = Math.atan2(dx, dz);
     story.carYaw = yawTo;
     story.car.rotation.y = yawTo;
     const playerDist = Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z);
-    let speed = storyPhase === "chase" ? 15 : 12;
-    if (playerDist > 90) speed *= 0.45;
-    if (storyPhase !== "chase" && playerDist < 30) speed = Math.max(speed, 17);
-    if (storyPhase === "chase" && playerDist < 18) speed *= 0.7;
-    if (story.pathIndex >= pts.length - 3) speed *= 0.35;
+    const atBridge = story.bridge && Math.hypot(story.car.position.x - story.bridge.position.x, story.car.position.z - story.bridge.position.z) < 118;
+    const atEnd = story.pathIndex >= pts.length - 3 || Math.hypot(dx, dz) < 8 && i >= pts.length - 2;
+    const earlyStory = storyPhase === "drop" || storyPhase === "tutorial1" || storyPhase === "swing" || storyPhase === "tutorial2";
+    let speed = storyPhase === "chase" || storyPhase === "pull" ? 16 : 13;
+    if (playerDist > 90) speed *= 0.42;
+    if (earlyStory && playerDist > 22) speed = 0;
+    if (earlyStory && playerDist < 16) speed = Math.max(speed, 12);
+    if (storyPhase !== "chase" && storyPhase !== "pull" && !earlyStory && playerDist < 30) speed = Math.max(speed, 17);
+    if ((storyPhase === "chase" || storyPhase === "pull") && playerDist < 18) speed *= 0.7;
+    if (storyPhase === "pull") speed *= 0.35;
+    const onOpenDeck = story.bridge && story.car.position.z > story.bridge.position.z - 82 && story.car.position.y > 7.2;
+    if ((atBridge || atEnd) && onOpenDeck) speed = playerDist > 42 ? 0 : Math.min(speed, 4.5);
+    if (atEnd && Math.hypot(dx, dz) < 4) speed = 0;
     story.carSpeed = speed;
     story.car.position.x += Math.sin(yawTo) * speed * dt;
     story.car.position.z += Math.cos(yawTo) * speed * dt;
-    story.car.position.y = 0;
-    const near = Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z) < 16 && pos.y < 18;
-    if (near && storyPhase === "chase") takeCar();
+    const onDeck = Math.abs(story.car.position.x - story.bridge.position.x) < 12.4
+      && story.car.position.z > story.bridge.position.z - 118
+      && story.car.position.z < story.bridge.position.z + 118;
+    if (onDeck) {
+      const along = Math.abs(story.car.position.z - (story.bridge.position.z - 98));
+      story.car.position.y = 8.7 * clamp(along / 18, 0, 1);
+    } else {
+      story.car.position.y = 0;
+    }
   }
 
-  function takeCar() {
+  function landOnRoof() {
     if (storyBeat.caught) return;
-    if (storyPhase !== "chase") return;
+    if (storyPhase !== "pull" && storyPhase !== "chase") return;
+    if (storyPhase === "chase" && !storyBeat.pullPrompt) return;
     storyBeat.caught = true;
     if (swinging) releaseWeb(0);
     forceWeb = false;
     webMouse = false;
-    zipping = false;
     zipHeld = false;
+    zipping = false;
     zipPhase = "idle";
     zipL.visible = false;
     zipR.visible = false;
-    driving = true;
+    driving = false;
     story.carSpeed = 0;
-    story.robber.visible = true;
+    if (story.bridge && story.car.position.z > story.bridge.position.z - 120) {
+      story.car.position.x = story.bridge.position.x;
+      let parkZ = Math.max(story.car.position.z, story.bridge.position.z - 64);
+      if (Math.abs(parkZ - (story.bridge.position.z - 38)) < 11) parkZ = story.bridge.position.z - 54;
+      story.car.position.z = parkZ;
+      story.car.position.y = 8.7;
+      story.carYaw = 0;
+      story.car.rotation.set(0, 0, 0);
+    }
     story.beacon.visible = false;
     if (story.beam) story.beam.visible = false;
+    storyPhase = "roof";
+    storyBeat.roofPrompt = true;
+    stickStoryToCar();
+    yaw = story.carYaw + Math.PI;
+    pitch = -0.55;
+    setFocus(true);
+    showPrompt("Press Q to open the weapon wheel and switch to Fist, then use it to break into the car.");
+    document.getElementById("chase-hud").hidden = true;
+  }
+
+  function restoreClosedCabin() {
+    if (!story) return;
+    if (story.cabin) {
+      story.cabin.visible = true;
+      story.cabin.traverse((obj) => { obj.visible = true; });
+    }
+    if (story.glass) {
+      story.glass.visible = true;
+      story.glass.traverse((obj) => { obj.visible = true; });
+    }
+  }
+
+  function clearOpenedCabin() {
+    if (!story) return;
+    if (story.cabin) {
+      story.cabin.visible = false;
+      story.cabin.traverse((obj) => { obj.visible = false; });
+    }
+    if (story.glass) {
+      story.glass.visible = false;
+      story.glass.traverse((obj) => { obj.visible = false; });
+    }
+    if (story.roofGlow) story.roofGlow.visible = false;
+  }
+
+  function startRoofRip() {
+    if (storyBeat.ripped) return;
+    storyBeat.ripped = true;
+    storyPhase = "rip";
+    cutKind = "rip";
+    cutT = 0;
+    hidePrompt();
+    setFocus(false);
+    if (story.roofGlow) story.roofGlow.visible = false;
+    clearOpenedCabin();
+    if (story.roof) {
+      story.roof.rotation.set(0, 0, 0);
+      story.roof.position.set(0, 0, 0);
+    }
+    if (story.roofMesh) {
+      story.roofMesh.rotation.set(0, 0, 0);
+      story.roofMesh.position.set(0, 1.278, -0.23);
+    }
+    if (story.roofLip) {
+      story.roofLip.rotation.set(0, 0, 0);
+      story.roofLip.position.set(0, -0.028, -0.72);
+    }
+    stickStoryToCar();
+    thirdPerson = true;
+    hero.visible = true;
+  }
+
+  function startDriverYank() {
+    if (storyBeat.driverOut) return;
+    storyBeat.driverOut = true;
+    storyPhase = "cutscene";
+    cutKind = "driver";
+    cutT = 0;
+    hidePrompt();
+    setFocus(false);
+    const world = driverWorldPos();
+    story.driverWorld = { x: world.x, y: world.y, z: world.z };
+    if (story.driver.parent === story.car) {
+      story.car.updateMatrixWorld(true);
+      scene.add(story.driver);
+      story.driver.position.copy(world);
+      story.driver.position.y -= 0.52 * (story.driver.scale.y || 1);
+    }
+    story.webA.visible = true;
+  }
+
+  function poseBackseatRobber() {
+    if (!story || !story.robber) return;
+    story.robber.visible = true;
+    story.robber.position.set(0.30, 0.34, -0.62);
+    story.robber.rotation.set(0.02, 0.04, 0);
+    story.robber.scale.setScalar(0.88);
+    const j = story.robber.userData.joints;
+    if (!j) return;
+    j.chest.rotation.set(0.08, 0.02, 0);
+    j.neck.rotation.set(-0.02, 0.02, 0);
+    j.head.rotation.set(-0.10, 0.04, 0);
+    j.upperL.rotation.set(-0.62, 0.18, 0.22);
+    j.upperR.rotation.set(-0.58, -0.16, -0.20);
+    j.foreL.rotation.set(-1.28, 0.08, 0.08);
+    j.foreR.rotation.set(-1.24, -0.06, -0.06);
+    j.handL.rotation.set(0.10, 0.03, 0.06);
+    j.handR.rotation.set(0.08, -0.03, -0.05);
+    j.thighL.rotation.set(-1.32, 0, 0.05);
+    j.thighR.rotation.set(-1.32, 0, -0.05);
+    j.shinL.rotation.set(1.38, 0, 0);
+    j.shinR.rotation.set(1.38, 0, 0);
+  }
+
+  function placeStoryLoot() {
+    if (!story || !story.bag) return;
+    story.bag.visible = true;
+    story.bag.position.set(-0.24, 0.76, -0.48);
+    story.bag.rotation.set(0.46, 0.08, 0.0);
+    story.bag.scale.setScalar(1.38);
+  }
+
+  function boardStoryCar() {
+    if (storyBeat.boarded) return;
+    storyBeat.boarded = true;
+    driving = true;
+    story.carSpeed = 0;
+    if (story.driver) story.driver.visible = false;
+    if (story.roof) story.roof.visible = false;
+    clearOpenedCabin();
+    poseBackseatRobber();
+    placeStoryLoot();
+    storyPhase = "backseat";
+    cutKind = "backseat";
+    cutT = 0;
+    hidePrompt();
+    setFocus(false);
+    document.getElementById("chase-hud").hidden = true;
+  }
+
+  function showStoryChoice() {
     storyPhase = "choice";
+    cutKind = "";
+    driving = true;
+    if (story.roof) story.roof.visible = false;
+    clearOpenedCabin();
+    if (story.interior) story.interior.visible = true;
+    poseBackseatRobber();
+    placeStoryLoot();
     setFocus(true);
     document.getElementById("choice").hidden = false;
     document.getElementById("chase-hud").hidden = true;
     hidePrompt();
     if (document.pointerLockElement === canvas) document.exitPointerLock();
+  }
+
+  function tryWebDriver() {
+    if (storyPhase !== "driver" || storyBeat.driverOut || weapon !== "web") return false;
+    const world = driverWorldPos();
+    const aiming = aimHit && (aimHit.driver || (aimHit.object && story.driver && (aimHit.object === story.driver || story.driver.getObjectById(aimHit.object.id))));
+    const dist = Math.hypot(pos.x - world.x, pos.y - world.y, pos.z - world.z);
+    let aligned = false;
+    if (aimHit && aimHit.point) {
+      aligned = Math.hypot(aimHit.point.x - world.x, aimHit.point.y - world.y, aimHit.point.z - world.z) < 2.4;
+    }
+    const cp = Math.cos(pitch);
+    const fx = -Math.sin(yaw) * cp;
+    const fy = Math.sin(pitch);
+    const fz = -Math.cos(yaw) * cp;
+    const dx = world.x - pos.x;
+    const dy = world.y - pos.y;
+    const dz = world.z - pos.z;
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    const facing = (fx * dx + fy * dy + fz * dz) / dl;
+    if (!(aiming || aligned || (facing > 0.72 && dist < 8))) return false;
+    startDriverYank();
+    return true;
   }
 
   function chooseEnding(which) {
@@ -7783,6 +10252,7 @@ function boot(THREE) {
     const arrive = choice === "bridge" ? 36 : 28;
     if (Math.hypot(pos.x - target.x, pos.z - target.z) < arrive) {
       storyPhase = "cutscene";
+      cutKind = "ending";
       cutT = 0;
       hidePrompt();
       stageCutscene();
@@ -7797,12 +10267,16 @@ function boot(THREE) {
       pos.set(story.bridge.position.x + 8.85, 9.18 + EYE, story.bridge.position.z - 8.4);
       yaw = Math.atan2(-(story.car.position.x - pos.x), -(story.car.position.z - pos.z));
     } else {
-      story.car.position.set(story.warehouse.position.x, 0, story.warehouse.position.z + 18);
-      story.car.rotation.set(0, Math.PI, 0);
-      story.carYaw = Math.PI;
+      story.car.position.set(story.warehouse.position.x - 1.6, 0.24, story.warehouse.position.z + 28.4);
+      story.car.rotation.set(0, Math.PI * 0.78, 0);
+      story.carYaw = Math.PI * 0.78;
       story.carSpeed = 0;
-      pos.set(story.car.position.x + 2.65, 0.22 + EYE, story.car.position.z + 0.45);
-      yaw = Math.PI * 0.72;
+      const wfx = Math.sin(story.carYaw);
+      const wfz = Math.cos(story.carYaw);
+      const wrx = Math.cos(story.carYaw);
+      const wrz = -Math.sin(story.carYaw);
+      pos.set(story.car.position.x - wfx * 0.35 + wrx * 2.45, 0.24 + EYE, story.car.position.z - wfz * 0.35 + wrz * 2.45);
+      yaw = Math.atan2(-(story.car.position.x - wfx * 0.55 - pos.x), -(story.car.position.z - wfz * 0.55 - pos.z));
     }
     driving = false;
     thirdPerson = true;
@@ -7814,10 +10288,126 @@ function boot(THREE) {
     zipping = false;
     grounded = true;
     story.carSpeed = 0;
+    if (story.roof) story.roof.visible = false;
+    clearOpenedCabin();
+    if (story.interior) story.interior.visible = true;
+    if (story.driver) story.driver.visible = false;
+    story.robber.visible = choice !== "bridge";
+    if (story.bag) story.bag.visible = choice !== "bridge";
+    if (choice !== "bridge") {
+      story.robber.position.set(0.22, 0.50, -0.56);
+      story.robber.rotation.set(0, 2.95, 0);
+      story.robber.scale.setScalar(1.16);
+    }
   }
 
   function updateCutscene(dt) {
     cutT += dt;
+    if (cutKind === "rip" || storyPhase === "rip") {
+      stickStoryToCar();
+      thirdPerson = true;
+      hero.visible = true;
+      if (story.roof) {
+        story.roof.visible = true;
+        story.roof.position.set(0, 0, 0);
+        story.roof.rotation.set(0, 0, 0);
+      }
+      if (story.roofMesh) {
+        story.roofMesh.visible = true;
+        holdRipRoof();
+      }
+      clearOpenedCabin();
+      if (story.interior) story.interior.visible = true;
+      if (story.driver) {
+        story.driver.visible = true;
+        story.driver.rotation.set(0, 0.10, 0);
+        fitStoryDriver(true);
+      }
+      if (cutT > 2.55) {
+        if (story.roof) story.roof.visible = false;
+        if (story.roofMesh) {
+          story.roofMesh.visible = false;
+          story.roofMesh.position.set(0, 1.278, -0.23);
+          story.roofMesh.rotation.set(0, 0, 0);
+        }
+        if (story.roofLip) {
+          story.roofLip.visible = false;
+          story.roofLip.position.set(0, -0.028, -0.72);
+          story.roofLip.rotation.set(0, 0, 0);
+        }
+        storyPhase = "driver";
+        cutKind = "";
+        clearOpenedCabin();
+        storyBeat.driverPrompt = true;
+        stickStoryToCar();
+        const world = driverWorldPos();
+        lookAtPoint(world.x, world.y, world.z);
+        if (story.driver) {
+          story.driver.visible = true;
+          fitStoryDriver(true);
+        }
+        weapon = "web";
+        wheelPick = "web";
+        setFocus(true);
+        showPrompt("Shoot a web at the driver.");
+      }
+      return;
+    }
+    if (cutKind === "driver") {
+      const fx = Math.sin(story.carYaw);
+      const fz = Math.cos(story.carYaw);
+      const rx = Math.cos(story.carYaw);
+      const rz = -Math.sin(story.carYaw);
+      if (story.driver) {
+        story.driver.visible = true;
+        const u = Math.min(1, cutT / 1.35);
+        if (story.driver.userData.joints) {
+          const j = story.driver.userData.joints;
+          j.thighL.rotation.x = -0.42;
+          j.thighR.rotation.x = -0.28;
+          j.shinL.rotation.x = 0.55;
+          j.shinR.rotation.x = 0.42;
+          j.upperL.rotation.set(-0.35, 0.2, 0.85);
+          j.upperR.rotation.set(-0.55, -0.15, -0.95);
+          j.foreL.rotation.x = -0.35;
+          j.foreR.rotation.x = -0.28;
+          j.head.rotation.set(-0.18, 0.35, 0);
+        }
+        story.driver.scale.setScalar(1.08);
+        story.driver.position.set(
+          story.car.position.x + fx * (0.15 + u * 0.85) + rx * (-0.05 - u * 1.55),
+          story.car.position.y + 1.12 + Math.sin(u * Math.PI) * 1.55,
+          story.car.position.z + fz * (0.15 + u * 0.85) + rz * (-0.05 - u * 1.55)
+        );
+        story.driver.rotation.set(u * 0.18, -0.42 + u * 0.22, u * 0.08);
+        story.driverWorld = { x: story.driver.position.x, y: story.driver.position.y + 1.22, z: story.driver.position.z };
+        const left = wristWorld(-1);
+        placeBeam(story.webA, left.x, left.y, left.z, story.driver.position.x, story.driver.position.y + 1.05, story.driver.position.z);
+        story.webA.scale.x = 0.28;
+        story.webA.scale.z = 0.28;
+      }
+      pos.set(story.car.position.x - fx * 0.2, story.car.position.y + 1.42 + EYE, story.car.position.z - fz * 0.2);
+      hero.visible = true;
+      if (cutT > 1.7) {
+        story.webA.visible = false;
+        if (story.driver) story.driver.visible = false;
+        boardStoryCar();
+      }
+      return;
+    }
+    if (cutKind === "backseat" || storyPhase === "backseat") {
+      driving = true;
+      story.carSpeed = 0;
+      poseBackseatRobber();
+      placeStoryLoot();
+      if (story.roof) story.roof.visible = false;
+      clearOpenedCabin();
+      if (story.interior) story.interior.visible = true;
+      hero.visible = false;
+      storyBeat.backseat = true;
+    if (cutT > 2.8) showStoryChoice();
+      return;
+    }
     if (choice === "bridge") {
       story.car.position.y = 9.4 + Math.min(5.4, cutT * 2.8);
       story.car.rotation.x = 0;
@@ -7834,22 +10424,50 @@ function boot(THREE) {
       if (story.webD) placeBeam(story.webD, story.bridge.position.x + 2.4, 34.8, story.bridge.position.z + 38, story.car.position.x + 0.35, story.car.position.y + 1.7, story.car.position.z + 0.8);
       if (story.webE) placeBeam(story.webE, story.bridge.position.x - 7.6, 36.6, story.bridge.position.z + 38, story.car.position.x - 0.9, story.car.position.y + 1.2, story.car.position.z + 0.7);
       if (story.webF) placeBeam(story.webF, story.bridge.position.x + 7.6, 36.6, story.bridge.position.z - 38, story.car.position.x + 0.9, story.car.position.y + 1.2, story.car.position.z - 0.7);
-      if (story.webWrap) story.webWrap.visible = false;
-      pos.set(story.bridge.position.x + 8.85, 9.18 + EYE, story.bridge.position.z - 8.4);
-      yaw = Math.atan2(-(story.car.position.x - pos.x), -(story.car.position.z - pos.z));
+      story.webA.scale.x = 0.42;
+      story.webA.scale.z = 0.42;
+      story.webB.scale.x = 0.42;
+      story.webB.scale.z = 0.42;
+      if (story.webC) { story.webC.scale.x = 0.38; story.webC.scale.z = 0.38; }
+      if (story.webD) { story.webD.scale.x = 0.38; story.webD.scale.z = 0.38; }
+      if (story.webE) { story.webE.scale.x = 0.34; story.webE.scale.z = 0.34; }
+      if (story.webF) { story.webF.scale.x = 0.34; story.webF.scale.z = 0.34; }
+      if (story.webWrap) {
+        story.webWrap.visible = cutT > 0.35;
+        story.webWrap.position.set(story.car.position.x, story.car.position.y + 1.05, story.car.position.z);
+        story.webWrap.rotation.set(0.15, story.carYaw, 0.08);
+        story.webWrap.scale.setScalar(1.72);
+      }
+      if (cutT < 0.85) {
+        pos.set(story.bridge.position.x + 8.85, 9.18 + EYE, story.bridge.position.z - 8.4);
+        yaw = Math.atan2(-(story.car.position.x - pos.x), -(story.car.position.z - pos.z));
+        swinging = false;
+      } else {
+        const u = Math.min(1, (cutT - 0.85) / 2.6);
+        const arc = Math.sin(Math.min(1, u) * Math.PI * 0.72);
+        pos.set(
+          story.bridge.position.x + 7.4 - u * 2.4,
+          9.18 + EYE + 1.6 + arc * 6.4,
+          story.bridge.position.z - 6.2 + u * 7.2
+        );
+        yaw = Math.atan2(-(story.car.position.x - pos.x), -(story.car.position.z - pos.z));
+        swinging = true;
+        anchor.set(story.bridge.position.x + 2.4, 36.2, story.bridge.position.z - 38);
+        wristSide = 1;
+      }
       hero.visible = true;
       vel.set(0, 0, 0);
       rolling = false;
       flipping = false;
-      grounded = true;
+      grounded = cutT < 0.85;
       if (story.beacon) story.beacon.visible = false;
       if (story.beam) story.beam.visible = false;
       for (let i = 0; i < story.police.length; i++) {
         const pc = story.police[i];
         pc.visible = true;
         pc.scale.setScalar(1.12);
-        pc.position.set(story.bridge.position.x - 3.6 + i * 7.4, 8.9, story.bridge.position.z - 16.5 - i * 4.4);
-        pc.rotation.y = 0.08;
+        pc.position.set(story.bridge.position.x - 3.4 + i * 7.6, 8.92, story.bridge.position.z - 5.2 - i * 3.4);
+        pc.rotation.y = 0.02;
         const flash = (Math.floor(cutT * 8) + i) % 2;
         pc.userData.siren.material.color.setHex(flash ? 0xff3355 : 0x3388ff);
         if (pc.userData.sirenB) pc.userData.sirenB.material.color.setHex(flash ? 0x3388ff : 0xff3355);
@@ -7857,41 +10475,97 @@ function boot(THREE) {
     } else {
       driving = false;
       thirdPerson = true;
-      story.car.position.set(story.warehouse.position.x, 0, story.warehouse.position.z + 18);
-      story.car.rotation.set(0, Math.PI, 0);
+      story.car.position.set(story.warehouse.position.x - 1.6, 0.24, story.warehouse.position.z + 28.4);
+      story.car.rotation.set(0, Math.PI * 0.78, 0);
+      story.carYaw = Math.PI * 0.78;
       story.carSpeed = 0;
-      pos.set(story.car.position.x + 2.65, 0.22 + EYE, story.car.position.z + 0.45);
-      yaw = Math.PI * 0.72;
+      const wfx = Math.sin(story.carYaw);
+      const wfz = Math.cos(story.carYaw);
+      const wrx = Math.cos(story.carYaw);
+      const wrz = -Math.sin(story.carYaw);
+      pos.set(story.car.position.x - wfx * 0.35 + wrx * 2.45, 0.24 + EYE, story.car.position.z - wfz * 0.35 + wrz * 2.45);
+      yaw = Math.atan2(-(story.car.position.x - wfx * 0.55 - pos.x), -(story.car.position.z - wfz * 0.55 - pos.z));
       rolling = false;
       flipping = false;
       grounded = true;
       if (story.beacon) story.beacon.visible = false;
       if (story.beam) story.beam.visible = false;
+      if (story.interior) story.interior.visible = true;
       story.robber.visible = true;
-      story.robber.position.set(0.04, 0.4, -0.5);
-      story.robber.rotation.y = Math.PI;
-      story.webA.visible = true;
-      story.webB.visible = true;
+      if (story.bag) story.bag.visible = true;
+      story.robber.position.set(0.22, 0.54, -0.6);
+      story.robber.rotation.set(0.04, 0.12, 0);
+      story.robber.updateMatrixWorld(true);
+      const robberFace = new THREE.Vector3();
+      story.robber.getWorldPosition(robberFace);
+      const faceYaw = Math.atan2(camera.position.x - robberFace.x, camera.position.z - robberFace.z);
+      story.robber.rotation.y = faceYaw - story.car.rotation.y;
+      story.robber.scale.setScalar(1.14);
+      if (story.bag) {
+        story.bag.position.set(-0.30, 0.80, -0.44);
+        story.bag.rotation.set(0.58, 0.28, 0.04);
+        story.bag.scale.setScalar(1.28);
+        story.bag.visible = true;
+      }
+      const shootA = Math.min(1, cutT / 0.5);
+      const shootB = Math.min(1, Math.max(0, (cutT - 0.38) / 0.5));
+      story.webA.visible = shootA > 0.04;
+      story.webB.visible = shootB > 0.04;
       const left = wristWorld(-1);
       const right = wristWorld(1);
-      placeBeam(story.webA, left.x, left.y, left.z, story.car.position.x + 0.28, 1.08, story.car.position.z - 0.42);
-      placeBeam(story.webB, right.x, right.y, right.z, story.car.position.x - 0.18, 0.98, story.car.position.z - 0.72);
-      story.webA.scale.x = 0.38;
-      story.webA.scale.z = 0.38;
-      story.webB.scale.x = 0.38;
-      story.webB.scale.z = 0.38;
-      if (story.webWrap) {
-        story.webWrap.visible = true;
-        story.webWrap.scale.setScalar(1);
-        story.webWrap.position.set(story.car.position.x + 0.08, 0.92, story.car.position.z - 1.55);
-        story.webWrap.rotation.set(0.2, 0.15, 0.1);
+      const robberWorld = new THREE.Vector3();
+      story.robber.updateMatrixWorld(true);
+      story.robber.getWorldPosition(robberWorld);
+      const pinA = { x: robberWorld.x + 0.1, y: robberWorld.y + 0.72, z: robberWorld.z + 0.05 };
+      const pinB = { x: robberWorld.x - 0.08, y: robberWorld.y + 0.52, z: robberWorld.z - 0.02 };
+      placeBeam(
+        story.webA,
+        left.x, left.y, left.z,
+        left.x + (pinA.x - left.x) * shootA,
+        left.y + (pinA.y - left.y) * shootA,
+        left.z + (pinA.z - left.z) * shootA
+      );
+      placeBeam(
+        story.webB,
+        right.x, right.y, right.z,
+        right.x + (pinB.x - right.x) * shootB,
+        right.y + (pinB.y - right.y) * shootB,
+        right.z + (pinB.z - right.z) * shootB
+      );
+      story.webA.scale.x = 0.09;
+      story.webA.scale.z = 0.09;
+      story.webB.scale.x = 0.09;
+      story.webB.scale.z = 0.09;
+      if (story.webWrap) story.webWrap.visible = false;
+      if (story.robberWrap) {
+        const wrapOn = cutT > 1.05;
+        story.robberWrap.visible = wrapOn;
+        if (wrapOn) {
+          const grow = Math.min(1, (cutT - 1.05) / 0.35);
+          story.robberWrap.position.set(0, 0, 0);
+          story.robberWrap.rotation.set(0, 0, 0);
+          story.robberWrap.scale.setScalar(0.94 + grow * 0.06);
+          story.webA.visible = cutT < 2.7;
+          story.webB.visible = cutT < 2.7;
+        }
+      }
+      if (cutT > 1.15) {
+        story.robber.rotation.set(0.05, story.robber.rotation.y, 0);
+        story.robber.position.set(0.26, 0.56, -0.6);
+        story.robber.updateMatrixWorld(true);
+        const robberPin = new THREE.Vector3();
+        story.robber.getWorldPosition(robberPin);
+        const pinYaw = Math.atan2(camera.position.x - robberPin.x, camera.position.z - robberPin.z);
+        story.robber.rotation.y = pinYaw - story.car.rotation.y;
       }
     }
-    if (cutT > 3.2) {
+    if (cutT > 3.8) {
       storyPhase = "done";
+      if (choice === "bridge") swinging = true;
+      else swinging = false;
       if (choice !== "bridge") {
-        story.webA.visible = true;
-        story.webB.visible = true;
+        story.webA.visible = false;
+        story.webB.visible = false;
       }
       const end = document.getElementById("story-end");
       end.hidden = false;
@@ -7911,7 +10585,7 @@ function boot(THREE) {
       const idx = story.driveIndex || 0;
       target = route && route[idx] ? route[idx] : (choice === "bridge" ? story.bridge.position : story.warehouse.position);
     }
-    else if ((storyPhase === "chase" || storyPhase === "tutorial2" || storyPhase === "swing") && story.car.visible) target = story.car.position;
+    else if ((storyPhase === "chase" || storyPhase === "tutorial2" || storyPhase === "swing" || storyPhase === "drop" || storyPhase === "tutorial1" || storyPhase === "pull") && story.car.visible) target = story.car.position;
     if (!target) {
       el.style.display = "none";
       return;
@@ -7925,7 +10599,7 @@ function boot(THREE) {
   function updateChaseHud() {
     const hud = document.getElementById("chase-hud");
     const distEl = document.getElementById("chase-dist");
-    if (!story.car.visible || driving || storyPhase === "choice" || storyPhase === "done" || storyPhase === "cutscene") {
+    if (!story.car.visible || driving || storyPhase === "choice" || storyPhase === "done" || storyPhase === "cutscene" || storyPhase === "roof" || storyPhase === "driver" || storyPhase === "rip" || storyPhase === "backseat" || storyPhase === "pull") {
       hud.hidden = true;
       return;
     }
@@ -7962,6 +10636,12 @@ function boot(THREE) {
       zipR.visible = false;
       return;
     }
+    if (zipHeld && !zipping && !aimHit && story.car.visible && storyPhase === "pull") {
+      aimHit = {
+        point: new THREE.Vector3(story.car.position.x, story.car.position.y + 1.6, story.car.position.z),
+        distance: Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z)
+      };
+    }
     if (zipHeld && !zipping && !aimHit) {
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
@@ -7991,13 +10671,18 @@ function boot(THREE) {
         };
       }
     }
-    if (zipHeld && !zipping && aimHit) {
+      if (zipHeld && !zipping && aimHit) {
       zipTarget.copy(aimHit.point);
       if (story.car.visible) {
         const d = Math.hypot(aimHit.point.x - story.car.position.x, aimHit.point.z - story.car.position.z);
-        if (d < 10) zipTarget.set(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
+        if (d < 10 || storyPhase === "pull") zipTarget.set(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
       }
-      if (!(story.car.visible && storyPhase === "chase")) zipTarget.y = Math.max(zipTarget.y, 11.5);
+      if (storyPhase === "pull") {
+        if (swinging) releaseWeb(0);
+        webLatched = true;
+        forceWeb = false;
+      }
+      if (!(story.car.visible && (storyPhase === "chase" || storyPhase === "pull"))) zipTarget.y = Math.max(zipTarget.y, 11.5);
       zipping = true;
       zipPhase = "shoot";
       zipT = 0;
@@ -8015,10 +10700,14 @@ function boot(THREE) {
       const shootFloor = groundHeight(pos.x, pos.z) + EYE + 2.35;
       if (pos.y < shootFloor) pos.y = shootFloor;
     }
-    if (story.car.visible && storyPhase === "chase") {
+    if (story.car.visible && (storyPhase === "chase" || storyPhase === "pull")) {
       zipTarget.set(story.car.position.x, story.car.position.y + 1.6, story.car.position.z);
     } else {
       zipTarget.y = Math.max(zipTarget.y, 11.5);
+    }
+    if (storyPhase === "pull") {
+      if (swinging) releaseWeb(0);
+      webLatched = true;
     }
     zipT += dt;
     const left = wristWorld(-1);
@@ -8052,18 +10741,20 @@ function boot(THREE) {
     vel.x += (dx / dist) * pull * dt * 3.4;
     vel.y += (dy / dist) * pull * dt * 3.1 - 6 * dt;
     vel.z += (dz / dist) * pull * dt * 3.4;
-    const zipFloor = groundHeight(pos.x, pos.z) + EYE + 3.7;
+    const zipFloor = storyPhase === "pull"
+      ? story.car.position.y + 2.15
+      : groundHeight(pos.x, pos.z) + EYE + 3.7;
     if (pos.y < zipFloor) {
       pos.y = zipFloor;
       if (vel.y < 0) vel.y = 2.4;
     }
-    if (dist < 3.4) {
+    if (storyPhase === "pull" && pos.y > story.car.position.y + 3.4) vel.y -= 22 * dt;
+    const arriveDist = storyPhase === "pull" ? 4.6 : 3.4;
+    const pullClose = storyPhase === "pull" && Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z) < 4.2 && pos.y < story.car.position.y + 8.5;
+    if (dist < arriveDist || pullClose || (storyPhase === "pull" && zipT > 1.6 && Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z) < 6.5)) {
       zipPhase = "arrive";
       finishZip(true);
-      if (story.car.visible && storyPhase === "chase") {
-        const carD = Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z);
-        if (carD < 12 && storyPhase === "chase") takeCar();
-      }
+      if (story.car.visible && storyPhase === "pull") landOnRoof();
     }
   }
 
@@ -8082,7 +10773,7 @@ function boot(THREE) {
     zipL.visible = false;
     zipR.visible = false;
     zipLaunch = false;
-    if (story.car.visible && storyPhase === "chase" && Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z) < 9) takeCar();
+    if (arrived && story.car.visible && storyPhase === "pull") landOnRoof();
   }
 
   function updateClimb(dt) {
@@ -8156,10 +10847,17 @@ function boot(THREE) {
 
   function tryPunch() {
     if (weapon !== "fist") return;
-    punchT = 0.38;
+    punchT = 0.72;
     if (!story.car.visible) return;
+    if (storyPhase !== "roof" || storyBeat.ripped) return;
     const d = Math.hypot(pos.x - story.car.position.x, pos.z - story.car.position.z);
-    if (d < 12 && pos.y < 14 && storyPhase === "chase") takeCar();
+    if (d > 6) return;
+    storyBeat.roofHits += 1;
+    if (story.roof) {
+      story.roof.rotation.z = (storyBeat.roofHits % 2 ? 0.04 : -0.04);
+      story.roof.position.y = storyBeat.roofHits * 0.015;
+    }
+    if (storyBeat.roofHits >= 4) startRoofRip();
   }
 
   if (automated) {
@@ -8212,22 +10910,50 @@ function boot(THREE) {
       },
       toggleView() { thirdPerson = !thirdPerson; hero.visible = thirdPerson; },
       holdZip(on) { zipHeld = !!on; },
+      punch() { punchEdge = true; },
       openWheel() { openWheel(); },
       closeWheel() { closeWheel(); },
       setWeapon(name) { weapon = name === "fist" ? "fist" : "web"; wheelPick = weapon; },
       choose(which) { chooseEnding(which); },
       story() {
+        const driverPos = story.driver ? driverWorldPos() : { x: 0, y: 0, z: 0 };
         return {
           mode: gameMode, phase: storyPhase, focus: focusOn, thirdPerson, weapon, climbing, zipping, driving,
           carX: story.car.position.x, carY: story.car.position.y, carZ: story.car.position.z,
-          carVisible: story.car.visible, heroVisible: hero.visible, choice,
+          x: pos.x, y: pos.y, z: pos.z, pathIndex: story.pathIndex,
+          carVisible: story.car.visible, heroVisible: hero.visible, choice, cutKind,
+          debugCam: (() => { const wr = wristWorld(1); const wl = wristWorld(-1); const foot = hero.userData.joints.ankleR ? hero.userData.joints.ankleR.getWorldPosition(new THREE.Vector3()) : null; return { x: camera.position.x, y: camera.position.y, z: camera.position.z, heroX: hero.position.x, heroY: hero.position.y, heroZ: hero.position.z, heroRotX: hero.rotation.x, heroRotY: hero.rotation.y, swinging, grounded, webVisible: web.visible, wristR: { x: wr.x, y: wr.y, z: wr.z }, wristL: { x: wl.x, y: wl.y, z: wl.z }, footY: foot ? foot.y : null, footZ: foot ? foot.z : null, footX: foot ? foot.x : null, shoulderR: hero.userData.joints.shoulderR.rotation.x, thirdPerson, fov: camera.fov, heroVisible: hero.visible, bodyVisible: !!(hero.userData.body && hero.userData.body.visible) }; })(),
           prompt: document.getElementById("story-prompt").hidden ? "" : document.getElementById("story-prompt").textContent,
           chaseHud: !document.getElementById("chase-hud").hidden,
           choiceVisible: !document.getElementById("choice").hidden,
           endVisible: !document.getElementById("story-end").hidden,
           endText: document.getElementById("story-end-text").textContent,
           wheelOpen,
-          zipPhase
+          zipPhase,
+          roofHits: storyBeat.roofHits,
+          roofVisible: !!(story.roof && story.roof.visible),
+          roofGlow: !!(story.roofGlow && story.roofGlow.visible),
+          driverVisible: !!(story.driver && story.driver.visible),
+          bagVisible: !!(story.bag && story.bag.visible),
+          robberVisible: !!(story.robber && story.robber.visible),
+          driverX: driverPos.x, driverY: driverPos.y, driverZ: driverPos.z,
+          beat: { ...storyBeat },
+          debugRip: (() => {
+            if (!hero || !story || !story.roofMesh) return null;
+            const lw = wristWorld(-1);
+            const rw = wristWorld(1);
+            story.roofMesh.updateMatrixWorld(true);
+            const rp = new THREE.Vector3();
+            story.roofMesh.getWorldPosition(rp);
+            return {
+              cutT,
+              heroY: hero.position.y,
+              left: { x: lw.x, y: lw.y, z: lw.z },
+              right: { x: rw.x, y: rw.y, z: rw.z },
+              roof: { x: rp.x, y: rp.y, z: rp.z },
+              roofLocal: { x: story.roofMesh.position.x, y: story.roofMesh.position.y, z: story.roofMesh.position.z }
+            };
+          })()
         };
       },
       lookScale() { return { mouse: LOOK_MOUSE, touch: LOOK_TOUCH }; },
